@@ -1682,9 +1682,61 @@ window.__ModuleLoader__.load({
 
     return {
       apply(ctx) {
+        // DSH locale service (dsh-client-locale) API: register / subscribe /
+        // getSnapshot / bind — there is no `locale.t`. Flat dictionaries keyed
+        // "section.key"; keep in sync with locale/en.json and locale/zh.json.
+        const NS = '@local/dsh-tacit-knowledge'
+        const DICTS = {
+          en: {
+            'meta.title': 'Tacit knowledge studio',
+            'meta.description':
+              'Extract, evaluate, and inject operator tacit knowledge (Decision Policies across Layers 1-5 and Perceptual Lenses) into DeepSeek Harness agents.',
+            'entry.label': 'Tacit Studio',
+            'header.label': 'Tacit Knowledge',
+          },
+          zh: {
+            'meta.title': '隐性知识工作台',
+            'meta.description':
+              '提取、评估并向 DeepSeek Harness 智能体注入专家隐性知识（五层决策策略与诊断感知透镜）。',
+            'entry.label': '隐性知识',
+            'header.label': '隐性知识',
+          },
+        }
+
         ctx.inject(['slots', 'locale'], (slotCtx) => {
           const { slots, locale } = slotCtx
-          const t = (key) => locale.t(`@local/dsh-tacit-knowledge:${key}`)
+
+          // Register the dictionaries so labels follow the active UI language.
+          // A failed registration (duplicate on hot reload, older service
+          // shape) must never break activation: t() falls back to DICTS.
+          try {
+            ctx.effect(() => locale.register(NS, DICTS), 'tacit-knowledge: dictionaries')
+          } catch {
+            /* already registered or service shape differs */
+          }
+
+          // Translate via locale.bind(ns), the supported API. This must never
+          // throw: label callbacks run inside the required ui-sidebar entry's
+          // syncPanels during web boot, and one throw kills the whole boot.
+          const t = (key) => {
+            try {
+              const bound = typeof locale.bind === 'function' ? locale.bind(NS) : null
+              if (typeof bound === 'function') {
+                const text = bound(key)
+                if (typeof text === 'string' && text !== '' && text !== key) return text
+              }
+            } catch {
+              /* fall through to the built-in tables */
+            }
+            let active = ''
+            try {
+              active = String(locale.getSnapshot?.().active ?? '').toLowerCase()
+            } catch {
+              /* keep en */
+            }
+            const table = active.startsWith('zh') ? DICTS.zh : DICTS.en
+            return table[key] ?? DICTS.en[key] ?? key
+          }
 
           // 1. Register Left Rail Sidebar Entry (`sidebar.panellist`)
           slots.inject('sidebar.panellist', () =>
