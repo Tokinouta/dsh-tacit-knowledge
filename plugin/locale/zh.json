@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "隐性知识工作台",
+    "description": "提取、评估并向 DeepSeek Harness 智能体注入专家隐性知识（五层决策策略与诊断感知透镜）。"
+  },
+  "entry": {
+    "label": "隐性知识"
+  },
+  "header": {
+    "label": "隐性知识"
+  }
+}

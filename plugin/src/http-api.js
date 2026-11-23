@@ -1,0 +1,275 @@
+import { runRegressionSuite } from './learner.js'
+import { evaluateTacitDecision } from './evaluator.js'
+import { retrieveContextualKnowledge, formatAlwaysOnConstitution } from './retriever.js'
+
+const MAX_BODY_BYTES = 256 * 1024
+
+function readJsonBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = []
+    let bytes = 0
+    req.on('data', (chunk) => {
+      bytes += chunk.length
+      if (bytes > MAX_BODY_BYTES) {
+        req.destroy()
+        reject(new Error('Request body exceeds 256KB'))
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      if (chunks.length === 0) {
+        resolve({})
+        return
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
+      } catch (err) {
+        reject(new Error('Invalid JSON body'))
+      }
+    })
+    req.on('error', reject)
+  })
+}
+
+function sendJson(res, status, payload) {
+  const body = JSON.stringify(payload)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+  })
+  res.end(body)
+}
+
+export function registerTacitHttpApi(ctx, store) {
+  ctx.inject(['webServer'], (webCtx) => {
+    const registerExact = (routePath, handler, label) => {
+      webCtx.effect(
+        () =>
+          webCtx.webServer.register({
+            kind: 'exact',
+            path: routePath,
+            handler: async (req, res) => {
+              try {
+                await handler(req, res)
+              } catch (err) {
+                sendJson(res, 500, {
+                  error: err instanceof Error ? err.message : String(err),
+                })
+              }
+            },
+          }),
+        label
+      )
+    }
+
+    // 1. GET /api/tacit/overview — returns full knowledge store, config, counts, and recent turn activity
+    registerExact(
+      '/api/tacit/overview',
+      async (req, res) => {
+        const url = new URL(req.url || '/api/tacit/overview', 'http://localhost')
+        const workspaceDir = url.searchParams.get('workspace') || null
+        const sessionId = url.searchParams.get('sessionId') || null
+        const k = store.loadKnowledge(workspaceDir)
+        const activity = store.getTurnActivity(sessionId)
+        sendJson(res, 200, {
+          globalRoot: k.globalRoot,
+          workspaceRoot: k.workspaceRoot,
+          config: k.config,
+          counts: {
+            policies: k.policies.length,
+            lenses: k.lenses.length,
+            candidates: k.candidates.filter((c) => c.status === 'pending').length,
+            regressions: k.regressions.length,
+          },
+          policies: k.policies,
+          lenses: k.lenses,
+          candidates: k.candidates,
+          regressions: k.regressions,
+          activity,
+          constitutionPreview: formatAlwaysOnConstitution(store, workspaceDir),
+        })
+      },
+      'dsh-tacit-knowledge:api-overview'
+    )
+
+    // 2. POST /api/tacit/item/save — create or update a policy, lens, candidate, or regression
+    registerExact(
+      '/api/tacit/item/save',
+      async (req, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'Method not allowed' })
+          return
+        }
+        const body = await readJsonBody(req)
+        const folder = body.folder || (body.item?.kind === 'perceptual_lens' ? 'lenses' : 'policies')
+        if (!['policies', 'lenses', 'candidates', 'regressions'].includes(folder)) {
+          sendJson(res, 400, { error: `Invalid folder: ${folder}` })
+          return
+        }
+        if (!body.item || typeof body.item !== 'object') {
+          sendJson(res, 400, { error: 'Missing item payload' })
+          return
+        }
+        const saved = store.saveItem(folder, body.item, {
+          scopeLevel: body.scopeLevel || body.item.scope?.level || 'global',
+          workspaceDir: body.workspaceDir || null,
+        })
+        sendJson(res, 200, { ok: true, item: saved })
+      },
+      'dsh-tacit-knowledge:api-item-save'
+    )
+
+    // 3. POST /api/tacit/item/delete — delete an item
+    registerExact(
+      '/api/tacit/item/delete',
+      async (req, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'Method not allowed' })
+          return
+        }
+        const body = await readJsonBody(req)
+        if (!body.folder || !body.id) {
+          sendJson(res, 400, { error: 'folder and id are required' })
+          return
+        }
+        const deleted = store.deleteItem(body.folder, body.id, {
+          workspaceDir: body.workspaceDir || null,
+        })
+        sendJson(res, 200, { ok: true, deleted })
+      },
+      'dsh-tacit-knowledge:api-item-delete'
+    )
+
+    // 4. POST /api/tacit/candidate/decide — approve, edit+approve, or reject candidate
+    registerExact(
+      '/api/tacit/candidate/decide',
+      async (req, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'Method not allowed' })
+          return
+        }
+        const body = await readJsonBody(req)
+        if (!body.id || !['approve', 'reject'].includes(body.action)) {
+          sendJson(res, 400, { error: 'id and action (approve|reject) are required' })
+          return
+        }
+        const outcome = store.decideCandidate(body.id, body.action, body.edits || null, {
+          scopeLevel: body.scopeLevel || 'global',
+          workspaceDir: body.workspaceDir || null,
+        })
+        sendJson(res, 200, { ok: true, ...outcome })
+      },
+      'dsh-tacit-knowledge:api-candidate-decide'
+    )
+
+    // 5. POST /api/tacit/regressions/run — execute Stage 1 or Stage 2 regression suite
+    registerExact(
+      '/api/tacit/regressions/run',
+      async (req, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'Method not allowed' })
+          return
+        }
+        const body = await readJsonBody(req)
+        const report = await runRegressionSuite(store, {
+          workspaceDir: body.workspaceDir || null,
+          regressionId: body.regressionId || null,
+          mode: body.mode || 'stage1',
+        })
+        sendJson(res, 200, { ok: true, report })
+      },
+      'dsh-tacit-knowledge:api-regressions-run'
+    )
+
+    // 6. POST /api/tacit/regressions/promote — 1-click promote policy/lens to regression case
+    registerExact(
+      '/api/tacit/regressions/promote',
+      async (req, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'Method not allowed' })
+          return
+        }
+        const body = await readJsonBody(req)
+        if (!body.itemId) {
+          sendJson(res, 400, { error: 'itemId is required' })
+          return
+        }
+        const regression = store.promoteToRegressionCase(
+          body.itemId,
+          body.customScenario || {},
+          { workspaceDir: body.workspaceDir || null }
+        )
+        sendJson(res, 200, { ok: true, regression })
+      },
+      'dsh-tacit-knowledge:api-regressions-promote'
+    )
+
+    // 7. POST /api/tacit/simulate — test Retriever & Evaluator against arbitrary prompt/signals from Active Turn Inspector
+    registerExact(
+      '/api/tacit/simulate',
+      async (req, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'Method not allowed' })
+          return
+        }
+        const body = await readJsonBody(req)
+        const retrieved = retrieveContextualKnowledge(
+          store,
+          {
+            workspace: body.workspace || null,
+            query: body.prompt || '',
+            tools: body.tools || [],
+            paths: body.paths || [],
+            keywords: body.keywords || [],
+          },
+          {
+            workspaceDir: body.workspace || null,
+            maxItems: 6,
+            maxTokens: 2400,
+            dedupe: false,
+          }
+        )
+        const evaluated = evaluateTacitDecision(
+          store,
+          {
+            workspace: body.workspace || null,
+            proposed_action: body.prompt || '',
+            target_tool: body.tools?.[0] || '',
+            context_signals: body.keywords || [],
+            paths: body.paths || [],
+          },
+          {
+            workspaceDir: body.workspace || null,
+            sessionId: body.sessionId || 'inspector-sim',
+          }
+        )
+        sendJson(res, 200, {
+          ok: true,
+          retrieved: {
+            items: retrieved.items,
+            usedTokens: retrieved.usedTokens,
+            packetText: retrieved.packetText,
+          },
+          evaluated,
+        })
+      },
+      'dsh-tacit-knowledge:api-simulate'
+    )
+
+    // 8. POST /api/tacit/config — update value_priority / retrieval / gate settings
+    registerExact(
+      '/api/tacit/config',
+      async (req, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'Method not allowed' })
+          return
+        }
+        const body = await readJsonBody(req)
+        const updated = store.saveConfig(body.config || {}, body.scopeLevel || 'global', body.workspaceDir || null)
+        sendJson(res, 200, { ok: true, config: updated })
+      },
+      'dsh-tacit-knowledge:api-config'
+    )
+  })
+}

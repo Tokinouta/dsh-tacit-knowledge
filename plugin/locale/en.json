@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Tacit knowledge studio",
+    "description": "Extract, evaluate, and inject operator tacit knowledge (Decision Policies across Layers 1–5 and Perceptual Lenses) into DeepSeek Harness agents."
+  },
+  "entry": {
+    "label": "Tacit Studio"
+  },
+  "header": {
+    "label": "Tacit Knowledge"
+  }
+}

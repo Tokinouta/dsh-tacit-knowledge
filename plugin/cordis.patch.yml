@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-tacit-knowledge
+      name: '@local/dsh-tacit-knowledge'
+      config: {}
