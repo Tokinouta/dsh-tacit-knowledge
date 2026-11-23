@@ -35,8 +35,9 @@ Unlike flat memory notes (`USER.md` / `MEMORY.md`), tacit knowledge is the hard-
    - **Dedicated Contrastive Interviewer**: `/tacit-interview` slash command, `tacit-elicitation` skill, and `Tacit Interviewer` agent preset for comparing Case A vs. Case B decisions.
 
 5. **Web GUI — Tacit Knowledge Studio & Chat Header Pill**
-   - **Left-Rail Studio (`sidebar.panellist` + `main:tacit-studio`)**: 4 tabs for **5-Layer Explorer & YAML Editor**, **Candidate Inbox**, **Active Turn Inspector & Gate Simulator**, and **Two-Stage Preference Regression Suite Runner**.
+   - **Left-Rail Studio (`sidebar.panellist` + `main:tacit-studio`)**: 5 tabs for **5-Layer Explorer & YAML Editor**, **Candidate Inbox**, **Active Turn Inspector & Gate Simulator**, **Two-Stage Preference Regression Suite Runner**, and **Guide & Tutorials** (the bundled README / User Guide / Tutorials rendered in-panel).
    - **Session Header Pill (`conversation.session.header.utilities`)**: Live badge showing active policies/lenses and pending Inbox candidates.
+   - **Theme-Aware UI**: every surface, border, text, and state color rides the host's `--dsw-alias-*` theme tokens (plus scoped `--tacit-*` accents), so the whole Studio and Header Pill follow the DSH light/dark appearance setting automatically — no reload needed.
 
 ---
 
@@ -73,11 +74,12 @@ node --test plugin/test/locale-labels.test.mjs
 
 1. Open your DSH Web GUI (`http://127.0.0.1:3080`).
 2. Click the **Tacit Knowledge** icon in the **left navigation rail** (or click the **`Tacit · 14 active`** pill in the top-right chat session header).
-3. Explore the 4 tabs:
+3. Explore the 5 tabs:
    - **5-Layer Explorer**: Inspect your `DecisionPolicy` and `PerceptualLens` entries, edit YAML live, or click **Promote to Regression Case**.
    - **Candidate Inbox**: Review pending candidates, edit if needed, and click **Approve & Promote**.
    - **Active Turn Inspector & Gate Simulator**: See which rules fired in your session and test hypothetical actions against the 4-rule Conflict Resolution Engine.
    - **Preference Regression Suite**: Click **Run Stage 1 (0-Token Fast)** or **Run Stage 2 (Full Rubric)** to verify all regression cases pass.
+   - **Guide & Tutorials**: Read this README, the full User Guide, and the 7 hands-on Tutorials directly inside the Studio — switch the DSH appearance between light and dark and watch the docs restyle instantly.
 
 ### 3. Start a Contrastive Elicitation Interview
 

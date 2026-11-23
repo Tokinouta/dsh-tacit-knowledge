@@ -3,13 +3,22 @@
  *
  * Registers two surfaces:
  * 1. Left Rail Navigation (`sidebar.panellist` + `main:tacit-studio`):
- *    Full-width Tacit Knowledge Studio with 4 tabs:
+ *    Full-width Tacit Knowledge Studio with 5 tabs:
  *      - Tab 1: Candidate Inbox (Approve / Edit / Reject live candidates)
  *      - Tab 2: 5-Layer Knowledge Explorer & Editor (DecisionPolicies L1-L5 + PerceptualLenses + 1-click Promote to Regression)
  *      - Tab 3: Active Turn Inspector & Policy Simulator (live turn injections, gate traces, and interactive simulator)
  *      - Tab 4: Preference Regression Suite Runner (Stage 1 instant 0-token & Stage 2 full rubric evaluation)
+ *      - Tab 5: Guide & Tutorials (bundled README / user guide / hands-on tutorials, rendered in-panel)
  * 2. Chat Session Header Pill (`conversation.session.header.utilities`):
  *    Compact badge showing active policy/lens count & pending candidate inbox count, with 1-click jump to Tacit Studio.
+ *
+ * THEME: All surfaces, borders, text, and state colors follow the DSH theme via
+ * `--dsw-alias-*` / `--dsw-static-*` CSS variables (they flip automatically when
+ * the host toggles `body[data-ds-dark-theme]`). Tacit-specific accents (layer
+ * colors, strength badges, lens teal) are defined as `--tacit-*` tokens in
+ * `TACIT_THEME_CSS`, injected as a scoped `.tacit-scope` stylesheet with light
+ * defaults and `body[data-ds-dark-theme] .tacit-scope` overrides — so no JS
+ * re-render is needed on theme change.
  */
 window.__ModuleLoader__.load({
   id: '@local/dsh-tacit-knowledge',
@@ -18,20 +27,60 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useCallback, useMemo } = React
     const h = React.createElement
 
+    // 5-Layer accents + strength colors reference the scoped `--tacit-*` tokens
+    // (see TACIT_THEME_CSS). `color-mix` tints re-resolve on theme flip.
     const LAYER_META = {
-      1: { name: 'L1 · Values & Principles', color: '#6366f1', bg: 'rgba(99, 102, 241, 0.12)' },
-      2: { name: 'L2 · Heuristics & Judgment', color: '#0ea5e9', bg: 'rgba(14, 165, 233, 0.12)' },
-      3: { name: 'L3 · Boundaries & Taboos', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.12)' },
-      4: { name: 'L4 · Contextual Conventions', color: '#10b981', bg: 'rgba(16, 185, 129, 0.12)' },
-      5: { name: 'L5 · Intentional Ambiguity', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.12)' },
+      1: { name: 'L1 · Values & Principles', color: 'var(--tacit-l1)', bg: 'color-mix(in srgb, var(--tacit-l1) 12%, transparent)' },
+      2: { name: 'L2 · Heuristics & Judgment', color: 'var(--tacit-l2)', bg: 'color-mix(in srgb, var(--tacit-l2) 12%, transparent)' },
+      3: { name: 'L3 · Boundaries & Taboos', color: 'var(--tacit-red)', bg: 'color-mix(in srgb, var(--tacit-red) 12%, transparent)' },
+      4: { name: 'L4 · Contextual Conventions', color: 'var(--tacit-green)', bg: 'color-mix(in srgb, var(--tacit-green) 12%, transparent)' },
+      5: { name: 'L5 · Intentional Ambiguity', color: 'var(--tacit-amber)', bg: 'color-mix(in srgb, var(--tacit-amber) 12%, transparent)' },
     }
 
     const STRENGTH_COLORS = {
-      mandatory: { fg: '#ef4444', bg: 'rgba(239, 68, 68, 0.14)', border: 'rgba(239, 68, 68, 0.35)' },
-      strong: { fg: '#6366f1', bg: 'rgba(99, 102, 241, 0.14)', border: 'rgba(99, 102, 241, 0.35)' },
-      default: { fg: '#0ea5e9', bg: 'rgba(14, 165, 233, 0.14)', border: 'rgba(14, 165, 233, 0.35)' },
-      advisory: { fg: '#64748b', bg: 'rgba(100, 116, 139, 0.14)', border: 'rgba(100, 116, 139, 0.35)' },
+      mandatory: { fg: 'var(--tacit-red)', bg: 'color-mix(in srgb, var(--tacit-red) 14%, transparent)', border: 'color-mix(in srgb, var(--tacit-red) 38%, transparent)' },
+      strong: { fg: 'var(--tacit-accent)', bg: 'color-mix(in srgb, var(--tacit-accent) 14%, transparent)', border: 'color-mix(in srgb, var(--tacit-accent) 38%, transparent)' },
+      default: { fg: 'var(--tacit-l2)', bg: 'color-mix(in srgb, var(--tacit-l2) 14%, transparent)', border: 'color-mix(in srgb, var(--tacit-l2) 38%, transparent)' },
+      advisory: { fg: 'var(--dsw-alias-label-secondary)', bg: 'color-mix(in srgb, var(--dsw-alias-label-secondary) 14%, transparent)', border: 'color-mix(in srgb, var(--dsw-alias-label-secondary) 38%, transparent)' },
     }
+
+    // Scoped theme tokens: light defaults, dark overrides under the host's
+    // `body[data-ds-dark-theme]` attribute. Neutral/state tokens delegate to
+    // `--dsw-alias-*` so they track the host theme exactly.
+    const TACIT_THEME_CSS = `
+.tacit-scope {
+  --tacit-accent: #4f46e5;
+  --tacit-accent-strong: #4338ca;
+  --tacit-accent-solid: #4f46e5;
+  --tacit-l1: #4f46e5;
+  --tacit-l2: #0369a1;
+  --tacit-l2-solid: #0369a1;
+  --tacit-red: var(--dsw-alias-state-error-primary);
+  --tacit-red-solid: #dc2626;
+  --tacit-green: #047857;
+  --tacit-green-solid: #059669;
+  --tacit-amber: #b45309;
+  --tacit-amber-solid: #d97706;
+  --tacit-teal: #0f766e;
+  --tacit-teal-solid: #0d9488;
+}
+body[data-ds-dark-theme] .tacit-scope {
+  --tacit-accent: #818cf8;
+  --tacit-accent-strong: #a5b4fc;
+  --tacit-accent-solid: #6366f1;
+  --tacit-l1: #818cf8;
+  --tacit-l2: #7dd3fc;
+  --tacit-l2-solid: #7dd3fc;
+  --tacit-red: var(--dsw-alias-state-error-primary);
+  --tacit-red-solid: #ef4444;
+  --tacit-green: #34d399;
+  --tacit-green-solid: #10b981;
+  --tacit-amber: #fbbf24;
+  --tacit-amber-solid: #f59e0b;
+  --tacit-teal: #2dd4bf;
+  --tacit-teal-solid: #14b8a6;
+}
+`
 
     async function apiFetch(path, options = {}) {
       const res = await fetch(path, {
@@ -99,9 +148,9 @@ window.__ModuleLoader__.load({
               borderRadius: '6px',
               fontSize: '11px',
               fontWeight: 600,
-              color: '#14b8a6',
-              background: 'rgba(20, 184, 166, 0.14)',
-              border: '1px solid rgba(20, 184, 166, 0.35)',
+              color: 'var(--tacit-teal-solid)',
+              background: 'color-mix(in srgb, var(--tacit-teal) 14%, transparent)',
+              border: '1px solid color-mix(in srgb, var(--tacit-teal) 35%, transparent)',
             },
           },
           'Level 3 · Perceptual Lens'
@@ -157,6 +206,7 @@ window.__ModuleLoader__.load({
         'button',
         {
           type: 'button',
+          className: 'tacit-scope',
           onClick: () => {
             if (layout && typeof layout.selectPanel === 'function') {
               layout.selectPanel('tacit-studio')
@@ -170,9 +220,9 @@ window.__ModuleLoader__.load({
             height: '26px',
             padding: '0 9px',
             borderRadius: '999px',
-            border: '1px solid var(--border-subtle, rgba(148,163,184,0.28))',
-            background: 'var(--surface-secondary, rgba(99,102,241,0.08))',
-            color: 'var(--text-primary, inherit)',
+            border: '1px solid var(--dsw-alias-border-l2)',
+            background: 'color-mix(in srgb, var(--tacit-accent) 8%, transparent)',
+            color: 'var(--dsw-alias-label-primary)',
             fontSize: '11.5px',
             fontWeight: 500,
             cursor: 'pointer',
@@ -190,8 +240,8 @@ window.__ModuleLoader__.load({
                 borderRadius: '999px',
                 fontSize: '10px',
                 fontWeight: 600,
-                background: 'rgba(20, 184, 166, 0.18)',
-                color: '#14b8a6',
+                background: 'color-mix(in srgb, var(--tacit-teal) 16%, transparent)',
+                color: 'var(--tacit-teal-solid)',
               },
             },
             `${recentInjections} active`
@@ -205,8 +255,8 @@ window.__ModuleLoader__.load({
                 borderRadius: '999px',
                 fontSize: '10px',
                 fontWeight: 700,
-                background: 'rgba(245, 158, 11, 0.2)',
-                color: '#f59e0b',
+                background: 'color-mix(in srgb, var(--tacit-amber) 18%, transparent)',
+                color: 'var(--tacit-amber-solid)',
               },
             },
             `${pending} inbox`
@@ -215,8 +265,392 @@ window.__ModuleLoader__.load({
     }
 
     // Main 4-Tab Tacit Knowledge Studio Panel
+    // Minimal dependency-free markdown renderer for the bundled guide docs.
+    // Supports: ``` fences, #..#### headings, bullet/ordered lists (one nesting
+    // level), blockquotes, pipe tables, hr, paragraphs; inline **bold**,
+    // `code`, and [text](url) links — bold recursion covers **`code`** and
+    // **[link](…)**, and non-http (relative/angle-bracket) links render as
+    // reference chips. All colors ride the host theme tokens so light/dark
+    // both work.
+    function renderInlineMarkdown(text, keyPrefix) {
+      const parts = []
+      // Bold is recursive so **`code`** and **[link](…)** parse their inner
+      // content; links accept the angle-bracket form [text](<path>). Relative
+      // (non-http) targets are doc-internal references, rendered as a chip
+      // instead of a navigable anchor.
+      const re = /\*\*([^*]+)\*\*|`([^`\n]+)`|\[([^\]]*)\]\(([^)\s]+)\)/g
+      let last = 0
+      let m
+      let i = 0
+      while ((m = re.exec(text)) !== null) {
+        if (m.index > last) parts.push(text.slice(last, m.index))
+        if (m[1] !== undefined) {
+          parts.push(
+            h(
+              'strong',
+              { key: `${keyPrefix}-b${i}`, style: { color: 'var(--dsw-alias-label-primary)' } },
+              renderInlineMarkdown(m[1], `${keyPrefix}-b${i}`)
+            )
+          )
+        } else if (m[2] !== undefined) {
+          parts.push(
+            h(
+              'code',
+              {
+                key: `${keyPrefix}-c${i}`,
+                style: {
+                  fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)',
+                  fontSize: '11.5px',
+                  background: 'var(--dsw-alias-markdown-inline-code)',
+                  color: 'var(--dsw-alias-label-primary)',
+                  padding: '1px 5px',
+                  borderRadius: '4px',
+                },
+              },
+              m[2]
+            )
+          )
+        } else if (m[3] !== undefined) {
+          const url = String(m[4]).replace(/^</, '').replace(/>$/, '')
+          if (/^https?:\/\//.test(url)) {
+            parts.push(
+              h(
+                'a',
+                {
+                  key: `${keyPrefix}-a${i}`,
+                  href: url,
+                  target: '_blank',
+                  rel: 'noopener noreferrer',
+                  style: { color: 'var(--dsw-alias-link)', textDecoration: 'none' },
+                },
+                m[3]
+              )
+            )
+          } else {
+            parts.push(
+              h(
+                'span',
+                {
+                  key: `${keyPrefix}-r${i}`,
+                  title: url,
+                  style: {
+                    fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)',
+                    fontSize: '11px',
+                    background: 'var(--dsw-alias-markdown-inline-code)',
+                    color: 'var(--dsw-alias-label-secondary)',
+                    padding: '1px 5px',
+                    borderRadius: '4px',
+                    border: '1px solid var(--dsw-alias-border-l1)',
+                  },
+                },
+                m[3]
+              )
+            )
+          }
+        }
+        last = re.lastIndex
+        i++
+      }
+      if (last < text.length) parts.push(text.slice(last))
+      return parts
+    }
+
+    function MarkdownDoc({ content }) {
+      const lines = String(content || '').split('\n')
+      const blocks = []
+      let i = 0
+      while (i < lines.length) {
+        const line = lines[i]
+
+        // fenced code block
+        if (line.startsWith('```')) {
+          const lang = line.slice(3).trim()
+          const buf = []
+          i++
+          while (i < lines.length && !lines[i].startsWith('```')) {
+            buf.push(lines[i])
+            i++
+          }
+          i++ // skip closing fence
+          blocks.push({ type: 'code', lang, code: buf.join('\n') })
+          continue
+        }
+
+        // heading
+        const hm = /^(#{1,4})\s+(.*)$/.exec(line)
+        if (hm) {
+          blocks.push({ type: 'h', level: hm[1].length, text: hm[2] })
+          i++
+          continue
+        }
+
+        // horizontal rule
+        if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
+          blocks.push({ type: 'hr' })
+          i++
+          continue
+        }
+
+        // blockquote (collect consecutive)
+        if (line.startsWith('>')) {
+          const buf = []
+          while (i < lines.length && lines[i].startsWith('>')) {
+            buf.push(lines[i].replace(/^>\s?/, ''))
+            i++
+          }
+          blocks.push({ type: 'quote', text: buf.join(' ') })
+          continue
+        }
+
+        // pipe table: header row + separator row + body rows
+        if (line.includes('|') && line.trim().startsWith('|')) {
+          const next = lines[i + 1] || ''
+          if (/^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(next) && next.includes('-')) {
+            const splitRow = (row) =>
+              row
+                .trim()
+                .replace(/^\|/, '')
+                .replace(/\|$/, '')
+                .split('|')
+                .map((cell) => cell.trim())
+            const header = splitRow(line)
+            i += 2 // skip header + separator
+            const body = []
+            while (i < lines.length && lines[i].includes('|') && lines[i].trim().startsWith('|')) {
+              body.push(splitRow(lines[i]))
+              i++
+            }
+            blocks.push({ type: 'table', header, body })
+            continue
+          }
+        }
+
+        // list item (bullet or ordered; one nesting level via 2+ space indent)
+        const lm = /^(\s*)([-*]|\d+\.)\s+(.*)$/.exec(line)
+        if (lm) {
+          const items = []
+          while (i < lines.length) {
+            const im = /^(\s*)([-*]|\d+\.)\s+(.*)$/.exec(lines[i])
+            if (!im) break
+            items.push({ indent: im[1].length, ordered: /\d+\./.test(im[2]), text: im[3] })
+            i++
+          }
+          blocks.push({ type: 'list', items })
+          continue
+        }
+
+        // paragraph (collect consecutive plain non-empty lines)
+        if (line.trim() !== '') {
+          const buf = [line]
+          i++
+          while (i < lines.length && lines[i].trim() !== '' && !/^(#{1,4}\s|```|>|\s*([-*]|\d+\.)\s)/.test(lines[i])) {
+            buf.push(lines[i])
+            i++
+          }
+          blocks.push({ type: 'p', text: buf.join(' ') })
+          continue
+        }
+
+        i++ // blank line
+      }
+
+      const headingStyles = {
+        1: { fontSize: '17px', fontWeight: 700, color: 'var(--dsw-alias-label-primary)', margin: '26px 0 8px' },
+        2: { fontSize: '14.5px', fontWeight: 700, color: 'var(--tacit-accent-strong)', margin: '22px 0 6px' },
+        3: { fontSize: '13px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)', margin: '18px 0 5px' },
+        4: { fontSize: '12px', fontWeight: 600, color: 'var(--dsw-alias-label-secondary)', margin: '14px 0 4px' },
+      }
+
+      return h(
+        'div',
+        {
+          style: {
+            fontSize: '12.5px',
+            lineHeight: 1.65,
+            color: 'var(--dsw-alias-label-primary)',
+            maxWidth: '860px',
+          },
+        },
+        blocks.map((block, bi) => {
+          const key = `md-${bi}`
+          switch (block.type) {
+            case 'h':
+              return h('div', { key, style: headingStyles[block.level] || headingStyles[3] }, renderInlineMarkdown(block.text, key))
+            case 'code':
+              return h(
+                'div',
+                {
+                  key,
+                  style: {
+                    margin: '10px 0 12px',
+                    borderRadius: 'var(--dsw-radius-md, 12px)',
+                    border: '1px solid var(--dsw-alias-border-l1)',
+                    background: 'var(--dsw-alias-markdown-code-block)',
+                    overflow: 'hidden',
+                  },
+                },
+                block.lang
+                  ? h(
+                      'div',
+                      {
+                        style: {
+                          fontSize: '10px',
+                          fontWeight: 600,
+                          letterSpacing: '0.06em',
+                          textTransform: 'uppercase',
+                          color: 'var(--dsw-alias-label-tertiary)',
+                          padding: '5px 12px',
+                          borderBottom: '1px solid var(--dsw-alias-border-l1)',
+                        },
+                      },
+                      block.lang
+                    )
+                  : null,
+                h(
+                  'pre',
+                  {
+                    style: {
+                      margin: 0,
+                      padding: '12px 14px',
+                      overflowX: 'auto',
+                      fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)',
+                      fontSize: '11.5px',
+                      lineHeight: 1.6,
+                      color: 'var(--dsw-alias-label-primary)',
+                      whiteSpace: 'pre',
+                    },
+                  },
+                  block.code
+                )
+              )
+            case 'list':
+              return h(
+                'div',
+                { key, style: { margin: '6px 0 10px' } },
+                block.items.map((item, ii) =>
+                  h(
+                    'div',
+                    {
+                      key: `${key}-li${ii}`,
+                      style: {
+                        display: 'flex',
+                        gap: '8px',
+                        paddingLeft: item.indent >= 2 ? '22px' : '4px',
+                        margin: '3px 0',
+                      },
+                    },
+                    h(
+                      'span',
+                      {
+                        style: {
+                          color: item.ordered ? 'var(--tacit-accent)' : 'var(--tacit-teal)',
+                          fontWeight: 600,
+                          flexShrink: 0,
+                          minWidth: item.ordered ? '16px' : '10px',
+                        },
+                      },
+                      item.ordered ? `${block.items.filter((x) => x.ordered).indexOf(item) + 1}.` : '•'
+                    ),
+                    h('span', { style: { flex: 1 } }, renderInlineMarkdown(item.text, `${key}-li${ii}`))
+                  )
+                )
+              )
+            case 'quote':
+              return h(
+                'div',
+                {
+                  key,
+                  style: {
+                    borderLeft: '3px solid var(--tacit-accent)',
+                    background: 'color-mix(in srgb, var(--tacit-accent) 6%, transparent)',
+                    padding: '8px 14px',
+                    margin: '8px 0 10px',
+                    color: 'var(--dsw-alias-label-secondary)',
+                    borderRadius: '0 var(--dsw-radius-sm, 8px) var(--dsw-radius-sm, 8px) 0',
+                  },
+                },
+                renderInlineMarkdown(block.text, key)
+              )
+            case 'table':
+              return h(
+                'div',
+                {
+                  key,
+                  style: {
+                    margin: '10px 0 12px',
+                    borderRadius: 'var(--dsw-radius-sm, 8px)',
+                    border: '1px solid var(--dsw-alias-border-l2)',
+                    overflowX: 'auto',
+                  },
+                },
+                h(
+                  'table',
+                  { style: { borderCollapse: 'collapse', width: '100%', fontSize: '11.5px' } },
+                  h(
+                    'thead',
+                    null,
+                    h(
+                      'tr',
+                      null,
+                      block.header.map((cell, ci) =>
+                        h(
+                          'th',
+                          {
+                            key: `${key}-th${ci}`,
+                            style: {
+                              textAlign: 'left',
+                              fontWeight: 600,
+                              color: 'var(--dsw-alias-label-primary)',
+                              background: 'var(--dsw-alias-bg-layer-1)',
+                              padding: '7px 12px',
+                              borderBottom: '1px solid var(--dsw-alias-border-l2)',
+                              whiteSpace: 'nowrap',
+                            },
+                          },
+                          renderInlineMarkdown(cell, `${key}-th${ci}`)
+                        )
+                      )
+                    )
+                  ),
+                  h(
+                    'tbody',
+                    null,
+                    block.body.map((row, ri) =>
+                      h(
+                        'tr',
+                        { key: `${key}-tr${ri}` },
+                        row.map((cell, ci) =>
+                          h(
+                            'td',
+                            {
+                              key: `${key}-td${ri}-${ci}`,
+                              style: {
+                                padding: '6px 12px',
+                                color: 'var(--dsw-alias-label-primary)',
+                                borderBottom:
+                                  ri === block.body.length - 1 ? 'none' : '1px solid var(--dsw-alias-border-l1)',
+                                verticalAlign: 'top',
+                              },
+                            },
+                            renderInlineMarkdown(cell, `${key}-td${ri}-${ci}`)
+                          )
+                        )
+                      )
+                    )
+                  )
+                )
+              )
+            case 'hr':
+              return h('div', { key, style: { borderTop: '1px solid var(--dsw-alias-border-l2)', margin: '18px 0' } })
+            default:
+              return h('div', { key, style: { margin: '6px 0' } }, renderInlineMarkdown(block.text, key))
+          }
+        })
+      )
+    }
+
     function TacitKnowledgeStudio() {
-      const [activeTab, setActiveTab] = useState('explorer') // 'inbox' | 'explorer' | 'inspector' | 'regressions'
+      const [activeTab, setActiveTab] = useState('explorer') // 'inbox' | 'explorer' | 'inspector' | 'regressions' | 'guide'
       const [overview, setOverview] = useState(null)
       const [loading, setLoading] = useState(true)
       const [notice, setNotice] = useState(null)
@@ -245,6 +679,11 @@ window.__ModuleLoader__.load({
       // Interview Helper modal state
       const [showInterviewModal, setShowInterviewModal] = useState(false)
 
+      // Guide & Tutorials state (bundled docs via GET /api/tacit/docs)
+      const [docsList, setDocsList] = useState(null) // null = not loaded yet
+      const [activeDoc, setActiveDoc] = useState(null) // { id, title, content }
+      const [docLoading, setDocLoading] = useState(false)
+
       const showBanner = useCallback((msg, kind = 'info') => {
         setNotice({ msg, kind })
         setTimeout(() => setNotice(null), 4500)
@@ -260,6 +699,48 @@ window.__ModuleLoader__.load({
           setLoading(false)
         }
       }, [showBanner])
+
+      // Lazy-load the bundled docs list the first time the Guide tab opens.
+      useEffect(() => {
+        if (activeTab !== 'guide' || docsList) return
+        let cancelled = false
+        ;(async () => {
+          try {
+            const data = await apiFetch('/api/tacit/docs')
+            if (!cancelled) setDocsList(Array.isArray(data.docs) ? data.docs : [])
+          } catch (err) {
+            if (!cancelled) {
+              setDocsList([])
+              showBanner(`Failed to load bundled docs: ${err.message || err}`, 'error')
+            }
+          }
+        })()
+        return () => {
+          cancelled = true
+        }
+      }, [activeTab, docsList, showBanner])
+
+      // Fetch one bundled doc's full markdown content.
+      const openDoc = useCallback(
+        async (id) => {
+          setDocLoading(true)
+          try {
+            const data = await apiFetch(`/api/tacit/docs?id=${encodeURIComponent(id)}`)
+            setActiveDoc(data.doc || null)
+          } catch (err) {
+            showBanner(`Failed to load ${id}: ${err.message || err}`, 'error')
+          } finally {
+            setDocLoading(false)
+          }
+        },
+        [showBanner]
+      )
+
+      // Auto-open the first bundled doc the first time the Guide tab has a list.
+      useEffect(() => {
+        if (activeTab !== 'guide' || !docsList || docsList.length === 0 || activeDoc) return
+        openDoc(docsList[0].id)
+      }, [activeTab, docsList, activeDoc, openDoc])
 
       useEffect(() => {
         loadOverview()
@@ -390,7 +871,7 @@ window.__ModuleLoader__.load({
       if (loading && !overview) {
         return h(
           'div',
-          { style: { padding: '32px', color: 'var(--text-secondary, #94a3b8)' } },
+          { style: { padding: '32px', color: 'var(--dsw-alias-label-secondary)' } },
           'Loading Tacit Knowledge Studio...'
         )
       }
@@ -400,15 +881,16 @@ window.__ModuleLoader__.load({
       return h(
         'div',
         {
+          className: 'tacit-scope',
           style: {
             display: 'flex',
             flexDirection: 'column',
             height: '100%',
             width: '100%',
             overflow: 'hidden',
-            background: 'var(--surface-primary, #0f172a)',
-            color: 'var(--text-primary, #f8fafc)',
-            fontFamily: 'var(--font-sans, system-ui, -apple-system, sans-serif)',
+            background: 'var(--dsw-alias-bg-base)',
+            color: 'var(--dsw-alias-label-primary)',
+            fontFamily: 'var(--dsw-font-family, system-ui, -apple-system, sans-serif)',
           },
         },
         // Top Header Bar
@@ -420,8 +902,8 @@ window.__ModuleLoader__.load({
               alignItems: 'center',
               justifyContent: 'space-between',
               padding: '14px 22px',
-              borderBottom: '1px solid var(--border-subtle, rgba(148,163,184,0.18))',
-              background: 'var(--surface-secondary, rgba(30,41,59,0.55))',
+              borderBottom: '1px solid var(--dsw-alias-border-l1)',
+              background: 'var(--dsw-alias-bg-layer-1)',
               flexShrink: 0,
             },
           },
@@ -438,9 +920,9 @@ window.__ModuleLoader__.load({
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  background: 'linear-gradient(135deg, rgba(99,102,241,0.22), rgba(20,184,166,0.22))',
-                  color: '#818cf8',
-                  border: '1px solid rgba(99,102,241,0.35)',
+                  background: 'linear-gradient(135deg, color-mix(in srgb, var(--tacit-accent) 24%, transparent), color-mix(in srgb, var(--tacit-teal) 24%, transparent))',
+                  color: 'var(--tacit-accent)',
+                  border: '1px solid color-mix(in srgb, var(--tacit-accent) 38%, transparent)',
                 },
               },
               h(TacitPrismIcon, { size: 20 })
@@ -460,8 +942,8 @@ window.__ModuleLoader__.load({
                       fontWeight: 500,
                       padding: '2px 7px',
                       borderRadius: '6px',
-                      background: 'rgba(148,163,184,0.14)',
-                      color: 'var(--text-secondary, #94a3b8)',
+                      background: 'color-mix(in srgb, var(--dsw-alias-label-tertiary) 14%, transparent)',
+                      color: 'var(--dsw-alias-label-secondary)',
                     },
                   },
                   overview?.globalRoot || '~/.dsh/tacit'
@@ -469,7 +951,7 @@ window.__ModuleLoader__.load({
               ),
               h(
                 'div',
-                { style: { fontSize: '12px', color: 'var(--text-secondary, #94a3b8)', marginTop: '2px' } },
+                { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', marginTop: '2px' } },
                 '5-Layer Decision Policies · Level 3 Perceptual Lenses · Conflict Resolution Gate · Preference Regressions'
               )
             )
@@ -485,9 +967,9 @@ window.__ModuleLoader__.load({
                 style: {
                   padding: '6px 12px',
                   borderRadius: '7px',
-                  border: '1px solid rgba(99,102,241,0.45)',
-                  background: 'rgba(99,102,241,0.16)',
-                  color: '#818cf8',
+                  border: '1px solid color-mix(in srgb, var(--tacit-accent) 42%, transparent)',
+                  background: 'color-mix(in srgb, var(--tacit-accent) 15%, transparent)',
+                  color: 'var(--tacit-accent)',
                   fontSize: '12px',
                   fontWeight: 600,
                   cursor: 'pointer',
@@ -503,9 +985,9 @@ window.__ModuleLoader__.load({
                 style: {
                   padding: '6px 11px',
                   borderRadius: '7px',
-                  border: '1px solid var(--border-subtle, rgba(148,163,184,0.25))',
+                  border: '1px solid var(--dsw-alias-border-l2)',
                   background: 'transparent',
-                  color: 'var(--text-primary, inherit)',
+                  color: 'var(--dsw-alias-label-primary)',
                   fontSize: '12px',
                   cursor: 'pointer',
                 },
@@ -526,13 +1008,13 @@ window.__ModuleLoader__.load({
                 fontWeight: 500,
                 background:
                   notice.kind === 'error'
-                    ? 'rgba(239,68,68,0.18)'
+                    ? 'color-mix(in srgb, var(--tacit-red) 16%, transparent)'
                     : notice.kind === 'success'
-                      ? 'rgba(16,185,129,0.18)'
-                      : 'rgba(99,102,241,0.18)',
+                      ? 'color-mix(in srgb, var(--tacit-green) 16%, transparent)'
+                      : 'color-mix(in srgb, var(--tacit-accent) 15%, transparent)',
                 color:
-                  notice.kind === 'error' ? '#fca5a5' : notice.kind === 'success' ? '#6ee7b7' : '#c7d2fe',
-                borderBottom: '1px solid rgba(148,163,184,0.15)',
+                  notice.kind === 'error' ? 'var(--tacit-red)' : notice.kind === 'success' ? 'var(--tacit-green)' : 'var(--tacit-accent-strong)',
+                borderBottom: '1px solid var(--dsw-alias-border-l1)',
               },
             },
             notice.msg
@@ -545,8 +1027,8 @@ window.__ModuleLoader__.load({
             {
               style: {
                 padding: '14px 22px',
-                background: 'rgba(99,102,241,0.09)',
-                borderBottom: '1px solid rgba(99,102,241,0.28)',
+                background: 'color-mix(in srgb, var(--tacit-accent) 9%, transparent)',
+                borderBottom: '1px solid color-mix(in srgb, var(--tacit-accent) 32%, transparent)',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'space-between',
@@ -575,7 +1057,7 @@ window.__ModuleLoader__.load({
                 style: {
                   padding: '4px 9px',
                   borderRadius: '6px',
-                  border: '1px solid rgba(148,163,184,0.3)',
+                  border: '1px solid var(--dsw-alias-border-l2)',
                   background: 'transparent',
                   color: 'inherit',
                   fontSize: '11.5px',
@@ -594,7 +1076,7 @@ window.__ModuleLoader__.load({
               display: 'flex',
               gap: '6px',
               padding: '10px 22px',
-              borderBottom: '1px solid var(--border-subtle, rgba(148,163,184,0.18))',
+              borderBottom: '1px solid var(--dsw-alias-border-l1)',
               flexShrink: 0,
             },
           },
@@ -616,6 +1098,10 @@ window.__ModuleLoader__.load({
               id: 'regressions',
               label: `Preference Regression Suite (${counts.regressions})`,
             },
+            {
+              id: 'guide',
+              label: 'Guide & Tutorials',
+            },
           ].map((tab) =>
             h(
               'button',
@@ -628,18 +1114,18 @@ window.__ModuleLoader__.load({
                   borderRadius: '7px',
                   border:
                     activeTab === tab.id
-                      ? '1px solid rgba(99,102,241,0.5)'
+                      ? '1px solid color-mix(in srgb, var(--tacit-accent) 42%, transparent)'
                       : '1px solid transparent',
                   background:
                     activeTab === tab.id
-                      ? 'rgba(99,102,241,0.18)'
+                      ? 'color-mix(in srgb, var(--tacit-accent) 15%, transparent)'
                       : 'transparent',
                   color:
                     activeTab === tab.id
-                      ? '#a5b4fc'
+                      ? 'var(--tacit-accent-strong)'
                       : tab.highlight
-                        ? '#fbbf24'
-                        : 'var(--text-secondary, #94a3b8)',
+                        ? 'var(--tacit-amber)'
+                        : 'var(--dsw-alias-label-secondary)',
                   fontSize: '12.5px',
                   fontWeight: activeTab === tab.id ? 600 : 500,
                   cursor: 'pointer',
@@ -682,7 +1168,7 @@ window.__ModuleLoader__.load({
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '10px',
-                    borderRight: '1px solid var(--border-subtle, rgba(148,163,184,0.16))',
+                    borderRight: '1px solid var(--dsw-alias-border-l1)',
                     paddingRight: '14px',
                     overflow: 'auto',
                   },
@@ -695,8 +1181,8 @@ window.__ModuleLoader__.load({
                   style: {
                     padding: '7px 10px',
                     borderRadius: '7px',
-                    border: '1px solid var(--border-subtle, rgba(148,163,184,0.28))',
-                    background: 'rgba(15,23,42,0.5)',
+                    border: '1px solid var(--dsw-alias-border-l2)',
+                    background: 'var(--dsw-alias-markdown-code-block)',
                     color: 'inherit',
                     fontSize: '12.5px',
                   },
@@ -719,9 +1205,9 @@ window.__ModuleLoader__.load({
                           padding: '4px 9px',
                           borderRadius: '6px',
                           fontSize: '11.5px',
-                          border: '1px solid rgba(148,163,184,0.22)',
-                          background: filterKind === btn.k ? 'rgba(99,102,241,0.2)' : 'transparent',
-                          color: filterKind === btn.k ? '#a5b4fc' : 'inherit',
+                          border: '1px solid var(--dsw-alias-border-l2)',
+                          background: filterKind === btn.k ? 'color-mix(in srgb, var(--tacit-accent) 16%, transparent)' : 'transparent',
+                          color: filterKind === btn.k ? 'var(--tacit-accent-strong)' : 'inherit',
                           cursor: 'pointer',
                         },
                       },
@@ -744,9 +1230,9 @@ window.__ModuleLoader__.load({
                             padding: '3px 7px',
                             borderRadius: '5px',
                             fontSize: '11px',
-                            border: '1px solid rgba(148,163,184,0.18)',
-                            background: filterLayer === l ? 'rgba(14,165,233,0.2)' : 'transparent',
-                            color: filterLayer === l ? '#7dd3fc' : 'var(--text-secondary, #94a3b8)',
+                            border: '1px solid var(--dsw-alias-border-l1)',
+                            background: filterLayer === l ? 'color-mix(in srgb, var(--tacit-l2) 18%, transparent)' : 'transparent',
+                            color: filterLayer === l ? 'var(--tacit-l2)' : 'var(--dsw-alias-label-secondary)',
                             cursor: 'pointer',
                           },
                         },
@@ -771,11 +1257,11 @@ window.__ModuleLoader__.load({
                           padding: '10px 12px',
                           borderRadius: '8px',
                           border: isSelected
-                            ? '1px solid rgba(99,102,241,0.55)'
-                            : '1px solid var(--border-subtle, rgba(148,163,184,0.16))',
+                            ? '1px solid color-mix(in srgb, var(--tacit-accent) 46%, transparent)'
+                            : '1px solid var(--dsw-alias-border-l1)',
                           background: isSelected
-                            ? 'rgba(99,102,241,0.13)'
-                            : 'rgba(30,41,59,0.4)',
+                            ? 'color-mix(in srgb, var(--tacit-accent) 13%, transparent)'
+                            : 'var(--dsw-alias-bg-layer-2)',
                           cursor: 'pointer',
                         },
                       },
@@ -803,9 +1289,9 @@ window.__ModuleLoader__.load({
                         {
                           style: {
                             fontSize: '11px',
-                            color: 'var(--text-secondary, #94a3b8)',
+                            color: 'var(--dsw-alias-label-secondary)',
                             marginTop: '4px',
-                            fontFamily: 'var(--font-mono, monospace)',
+                            fontFamily: 'var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace)',
                           },
                         },
                         `${item.domain} · ${item.id}`
@@ -820,7 +1306,7 @@ window.__ModuleLoader__.load({
                 'div',
                 { style: { overflow: 'auto', paddingRight: '6px' } },
                 !selectedItem
-                  ? h('div', { style: { color: '#94a3b8' } }, 'Select a Decision Policy or Perceptual Lens to inspect.')
+                  ? h('div', { style: { color: 'var(--dsw-alias-label-secondary)' } }, 'Select a Decision Policy or Perceptual Lens to inspect.')
                   : h(
                       'div',
                       { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
@@ -833,7 +1319,7 @@ window.__ModuleLoader__.load({
                             justifyContent: 'space-between',
                             gap: '12px',
                             paddingBottom: '12px',
-                            borderBottom: '1px solid rgba(148,163,184,0.16)',
+                            borderBottom: '1px solid var(--dsw-alias-border-l1)',
                           },
                         },
                         h(
@@ -846,7 +1332,7 @@ window.__ModuleLoader__.load({
                             h(StrengthBadge, { strength: selectedItem.strength }),
                             h(
                               'span',
-                              { style: { fontSize: '11.5px', color: '#94a3b8' } },
+                              { style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)' } },
                               `Confidence: ${Math.round((selectedItem.confidence || 0.9) * 100)}% · Scope: ${
                                 selectedItem._sourceScope || selectedItem.scope?.level || 'global'
                               }`
@@ -858,9 +1344,9 @@ window.__ModuleLoader__.load({
                             {
                               style: {
                                 fontSize: '11.5px',
-                                color: '#94a3b8',
+                                color: 'var(--dsw-alias-label-secondary)',
                                 marginTop: '4px',
-                                fontFamily: 'var(--font-mono, monospace)',
+                                fontFamily: 'var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace)',
                               },
                             },
                             `ID: ${selectedItem.id} · Domain: ${selectedItem.domain}`
@@ -877,9 +1363,9 @@ window.__ModuleLoader__.load({
                               style: {
                                 padding: '6px 11px',
                                 borderRadius: '6px',
-                                border: '1px solid rgba(20,184,166,0.45)',
-                                background: 'rgba(20,184,166,0.14)',
-                                color: '#2dd4bf',
+                                border: '1px solid color-mix(in srgb, var(--tacit-teal) 40%, transparent)',
+                                background: 'color-mix(in srgb, var(--tacit-teal) 14%, transparent)',
+                                color: 'var(--tacit-teal)',
                                 fontSize: '11.5px',
                                 fontWeight: 600,
                                 cursor: 'pointer',
@@ -904,7 +1390,7 @@ window.__ModuleLoader__.load({
                               style: {
                                 padding: '6px 11px',
                                 borderRadius: '6px',
-                                border: '1px solid rgba(148,163,184,0.3)',
+                                border: '1px solid var(--dsw-alias-border-l2)',
                                 background: 'transparent',
                                 color: 'inherit',
                                 fontSize: '11.5px',
@@ -928,10 +1414,10 @@ window.__ModuleLoader__.load({
                                 width: '100%',
                                 padding: '12px',
                                 borderRadius: '8px',
-                                border: '1px solid rgba(99,102,241,0.4)',
-                                background: 'rgba(15,23,42,0.8)',
-                                color: '#e2e8f0',
-                                fontFamily: 'var(--font-mono, monospace)',
+                                border: '1px solid color-mix(in srgb, var(--tacit-accent) 38%, transparent)',
+                                background: 'var(--dsw-alias-markdown-code-block)',
+                                color: 'var(--dsw-alias-label-primary)',
+                                fontFamily: 'var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace)',
                                 fontSize: '12px',
                               },
                             }),
@@ -947,8 +1433,8 @@ window.__ModuleLoader__.load({
                                     padding: '7px 14px',
                                     borderRadius: '7px',
                                     border: 'none',
-                                    background: '#6366f1',
-                                    color: '#fff',
+                                    background: 'var(--tacit-accent-solid)',
+                                    color: 'var(--dsw-alias-label-on-color)',
                                     fontSize: '12.5px',
                                     fontWeight: 600,
                                     cursor: 'pointer',
@@ -969,13 +1455,13 @@ window.__ModuleLoader__.load({
                                   style: {
                                     padding: '12px 14px',
                                     borderRadius: '8px',
-                                    background: 'rgba(20,184,166,0.08)',
-                                    border: '1px solid rgba(20,184,166,0.25)',
+                                    background: 'color-mix(in srgb, var(--tacit-teal) 8%, transparent)',
+                                    border: '1px solid color-mix(in srgb, var(--tacit-teal) 28%, transparent)',
                                   },
                                 },
                                 h(
                                   'div',
-                                  { style: { fontSize: '12px', fontWeight: 700, color: '#2dd4bf', marginBottom: '8px' } },
+                                  { style: { fontSize: '12px', fontWeight: 700, color: 'var(--tacit-teal)', marginBottom: '8px' } },
                                   'PERCEPTUAL ATTENTION CUES (What to Notice First)'
                                 ),
                                 (selectedItem.attention_cues || []).map((cue, idx) =>
@@ -992,12 +1478,12 @@ window.__ModuleLoader__.load({
                                     h('div', { style: { fontWeight: 600 } }, `Signal: ${cue.signal}`),
                                     h(
                                       'div',
-                                      { style: { color: '#94a3b8' } },
+                                      { style: { color: 'var(--dsw-alias-label-secondary)' } },
                                       `Where to look: ${cue.where_to_look}`
                                     ),
                                     h(
                                       'div',
-                                      { style: { color: '#5eead4' } },
+                                      { style: { color: 'var(--tacit-teal)' } },
                                       `Meaning: ${cue.what_it_means}`
                                     )
                                   )
@@ -1011,13 +1497,13 @@ window.__ModuleLoader__.load({
                                     style: {
                                       padding: '12px 14px',
                                       borderRadius: '8px',
-                                      background: 'rgba(239,68,68,0.08)',
-                                      border: '1px solid rgba(239,68,68,0.25)',
+                                      background: 'color-mix(in srgb, var(--tacit-red) 8%, transparent)',
+                                      border: '1px solid color-mix(in srgb, var(--tacit-red) 30%, transparent)',
                                     },
                                   },
                                   h(
                                     'div',
-                                    { style: { fontSize: '12px', fontWeight: 700, color: '#f87171', marginBottom: '8px' } },
+                                    { style: { fontSize: '12px', fontWeight: 700, color: 'var(--tacit-red)', marginBottom: '8px' } },
                                     'IMPLAUSIBLE STORIES TO REJECT (Red Herrings)'
                                   ),
                                   selectedItem.implausible_stories.map((st, idx) =>
@@ -1025,8 +1511,8 @@ window.__ModuleLoader__.load({
                                       'div',
                                       { key: idx, style: { fontSize: '12.5px', lineHeight: 1.5, marginBottom: '8px' } },
                                       h('div', { style: { fontWeight: 600 } }, `Red Herring: ${st.claim}`),
-                                      h('div', { style: { color: '#fca5a5' } }, `Disproved by: ${st.contradicting_evidence}`),
-                                      h('div', { style: { color: '#cbd5e1' } }, `Correction: ${st.correction}`)
+                                      h('div', { style: { color: 'var(--tacit-red)' } }, `Disproved by: ${st.contradicting_evidence}`),
+                                      h('div', { style: { color: 'var(--dsw-alias-label-primary)' } }, `Correction: ${st.correction}`)
                                     )
                                   )
                                 ),
@@ -1038,8 +1524,8 @@ window.__ModuleLoader__.load({
                                     style: {
                                       padding: '12px 14px',
                                       borderRadius: '8px',
-                                      background: 'rgba(30,41,59,0.5)',
-                                      border: '1px solid rgba(148,163,184,0.18)',
+                                      background: 'var(--dsw-alias-bg-layer-2)',
+                                      border: '1px solid var(--dsw-alias-border-l1)',
                                     },
                                   },
                                   h(
@@ -1061,15 +1547,15 @@ window.__ModuleLoader__.load({
                                   style: {
                                     padding: '12px 14px',
                                     borderRadius: '8px',
-                                    background: 'rgba(99,102,241,0.08)',
-                                    border: '1px solid rgba(99,102,241,0.24)',
+                                    background: 'color-mix(in srgb, var(--tacit-accent) 8%, transparent)',
+                                    border: '1px solid color-mix(in srgb, var(--tacit-accent) 32%, transparent)',
                                   },
                                 },
-                                h('div', { style: { fontSize: '11.5px', fontWeight: 700, color: '#818cf8' } }, 'INTENT'),
+                                h('div', { style: { fontSize: '11.5px', fontWeight: 700, color: 'var(--tacit-accent)' } }, 'INTENT'),
                                 h('div', { style: { fontSize: '13px', marginTop: '4px', lineHeight: 1.5 } }, selectedItem.intent),
                                 h(
                                   'div',
-                                  { style: { fontSize: '11.5px', fontWeight: 700, color: '#818cf8', marginTop: '10px' } },
+                                  { style: { fontSize: '11.5px', fontWeight: 700, color: 'var(--tacit-accent)', marginTop: '10px' } },
                                   'BEHAVIORAL ACTION'
                                 ),
                                 h(
@@ -1090,13 +1576,13 @@ window.__ModuleLoader__.load({
                                       style: {
                                         padding: '11px 13px',
                                         borderRadius: '8px',
-                                        background: 'rgba(239,68,68,0.08)',
-                                        border: '1px solid rgba(239,68,68,0.22)',
+                                        background: 'color-mix(in srgb, var(--tacit-red) 8%, transparent)',
+                                        border: '1px solid color-mix(in srgb, var(--tacit-red) 26%, transparent)',
                                       },
                                     },
                                     h(
                                       'div',
-                                      { style: { fontSize: '11.5px', fontWeight: 700, color: '#f87171', marginBottom: '6px' } },
+                                      { style: { fontSize: '11.5px', fontWeight: 700, color: 'var(--tacit-red)', marginBottom: '6px' } },
                                       'PROHIBITED (Negative Knowledge)'
                                     ),
                                     (selectedItem.behavioral_effect?.prohibit || []).map((p, i) =>
@@ -1109,13 +1595,13 @@ window.__ModuleLoader__.load({
                                       style: {
                                         padding: '11px 13px',
                                         borderRadius: '8px',
-                                        background: 'rgba(16,185,129,0.08)',
-                                        border: '1px solid rgba(16,185,129,0.22)',
+                                        background: 'color-mix(in srgb, var(--tacit-green) 8%, transparent)',
+                                        border: '1px solid color-mix(in srgb, var(--tacit-green) 24%, transparent)',
                                       },
                                     },
                                     h(
                                       'div',
-                                      { style: { fontSize: '11.5px', fontWeight: 700, color: '#34d399', marginBottom: '6px' } },
+                                      { style: { fontSize: '11.5px', fontWeight: 700, color: 'var(--tacit-green)', marginBottom: '6px' } },
                                       'PREFERRED PRACTICE'
                                     ),
                                     (selectedItem.behavioral_effect?.prefer || []).map((p, i) =>
@@ -1132,13 +1618,13 @@ window.__ModuleLoader__.load({
                                     style: {
                                       padding: '11px 13px',
                                       borderRadius: '8px',
-                                      background: 'rgba(245,158,11,0.08)',
-                                      border: '1px solid rgba(245,158,11,0.25)',
+                                      background: 'color-mix(in srgb, var(--tacit-amber) 8%, transparent)',
+                                      border: '1px solid color-mix(in srgb, var(--tacit-amber) 28%, transparent)',
                                     },
                                   },
                                   h(
                                     'div',
-                                    { style: { fontSize: '11.5px', fontWeight: 700, color: '#fbbf24', marginBottom: '6px' } },
+                                    { style: { fontSize: '11.5px', fontWeight: 700, color: 'var(--tacit-amber)', marginBottom: '6px' } },
                                     'INTENTIONAL AMBIGUITY & ESCALATION BOUNDARY'
                                   ),
                                   (selectedItem.ambiguity?.intentionally_undefined || []).map((u, i) =>
@@ -1151,7 +1637,7 @@ window.__ModuleLoader__.load({
                                   (selectedItem.ambiguity?.signals_to_weigh || []).length > 0 &&
                                     h(
                                       'div',
-                                      { style: { fontSize: '12px', color: '#fde68a', marginTop: '4px' } },
+                                      { style: { fontSize: '12px', color: 'var(--tacit-amber)', marginTop: '4px' } },
                                       `Signals to weigh: ${selectedItem.ambiguity.signals_to_weigh.join(' | ')}`
                                     ),
                                   selectedItem.escalation?.when &&
@@ -1169,14 +1655,14 @@ window.__ModuleLoader__.load({
                                   style: {
                                     padding: '11px 13px',
                                     borderRadius: '8px',
-                                    background: 'rgba(30,41,59,0.45)',
-                                    border: '1px solid rgba(148,163,184,0.16)',
+                                    background: 'var(--dsw-alias-bg-layer-2)',
+                                    border: '1px solid var(--dsw-alias-border-l1)',
                                     fontSize: '12px',
                                   },
                                 },
                                 h(
                                   'div',
-                                  { style: { fontWeight: 700, marginBottom: '5px', color: '#94a3b8' } },
+                                  { style: { fontWeight: 700, marginBottom: '5px', color: 'var(--dsw-alias-label-secondary)' } },
                                   'DETERMINISTIC TRIGGERS & HARD GATES'
                                 ),
                                 h(
@@ -1193,7 +1679,7 @@ window.__ModuleLoader__.load({
                                 ),
                                 h(
                                   'div',
-                                  { style: { marginTop: '3px', color: '#64748b' } },
+                                  { style: { marginTop: '3px', color: 'var(--dsw-alias-label-tertiary)' } },
                                   `Provenance: ${selectedItem.provenance?.origin || 'manual'}`
                                 )
                               )
@@ -1215,8 +1701,8 @@ window.__ModuleLoader__.load({
                         padding: '28px',
                         textAlign: 'center',
                         borderRadius: '10px',
-                        border: '1px dashed rgba(148,163,184,0.25)',
-                        color: '#94a3b8',
+                        border: '1px dashed var(--dsw-alias-border-l2)',
+                        color: 'var(--dsw-alias-label-secondary)',
                       },
                     },
                     'No pending tacit candidates in Inbox. Candidates are staged automatically when you correct an agent or via `tacit_propose_candidate`.'
@@ -1229,8 +1715,8 @@ window.__ModuleLoader__.load({
                         style: {
                           padding: '14px 16px',
                           borderRadius: '10px',
-                          border: '1px solid rgba(245,158,11,0.35)',
-                          background: 'rgba(30,41,59,0.55)',
+                          border: '1px solid color-mix(in srgb, var(--tacit-amber) 35%, transparent)',
+                          background: 'var(--dsw-alias-bg-layer-1)',
                           display: 'flex',
                           flexDirection: 'column',
                           gap: '8px',
@@ -1258,8 +1744,8 @@ window.__ModuleLoader__.load({
                                 padding: '5px 12px',
                                 borderRadius: '6px',
                                 border: 'none',
-                                background: '#10b981',
-                                color: '#fff',
+                                background: 'var(--tacit-green-solid)',
+                                color: 'var(--dsw-alias-label-on-color)',
                                 fontSize: '12px',
                                 fontWeight: 600,
                                 cursor: 'pointer',
@@ -1275,9 +1761,9 @@ window.__ModuleLoader__.load({
                               style: {
                                 padding: '5px 12px',
                                 borderRadius: '6px',
-                                border: '1px solid rgba(239,68,68,0.4)',
-                                background: 'rgba(239,68,68,0.12)',
-                                color: '#f87171',
+                                border: '1px solid color-mix(in srgb, var(--tacit-red) 38%, transparent)',
+                                background: 'color-mix(in srgb, var(--tacit-red) 12%, transparent)',
+                                color: 'var(--tacit-red)',
                                 fontSize: '12px',
                                 cursor: 'pointer',
                               },
@@ -1294,9 +1780,9 @@ window.__ModuleLoader__.load({
                             style: {
                               padding: '8px 10px',
                               borderRadius: '6px',
-                              background: 'rgba(15,23,42,0.55)',
+                              background: 'var(--dsw-alias-markdown-code-block)',
                               fontSize: '11.5px',
-                              color: '#94a3b8',
+                              color: 'var(--dsw-alias-label-secondary)',
                             },
                           },
                           `Evidence (${cand.evidence.session_id}): "${cand.evidence.user_quote}" — ${cand.evidence.context_summary}`
@@ -1317,8 +1803,8 @@ window.__ModuleLoader__.load({
                   style: {
                     padding: '14px 16px',
                     borderRadius: '10px',
-                    border: '1px solid rgba(148,163,184,0.2)',
-                    background: 'rgba(30,41,59,0.45)',
+                    border: '1px solid var(--dsw-alias-border-l2)',
+                    background: 'var(--dsw-alias-bg-layer-2)',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '10px',
@@ -1331,7 +1817,7 @@ window.__ModuleLoader__.load({
                 ),
                 h(
                   'div',
-                  { style: { fontSize: '12px', color: '#94a3b8' } },
+                  { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' } },
                   'Test which DecisionPolicies and PerceptualLenses match a prompt or tool call, and inspect the exact conflict resolution trace.'
                 ),
                 h('textarea', {
@@ -1342,8 +1828,8 @@ window.__ModuleLoader__.load({
                   style: {
                     padding: '8px 10px',
                     borderRadius: '7px',
-                    border: '1px solid rgba(148,163,184,0.28)',
-                    background: 'rgba(15,23,42,0.65)',
+                    border: '1px solid var(--dsw-alias-border-l2)',
+                    background: 'var(--dsw-alias-markdown-code-block)',
                     color: 'inherit',
                     fontSize: '12.5px',
                   },
@@ -1359,8 +1845,8 @@ window.__ModuleLoader__.load({
                     style: {
                       padding: '6px 9px',
                       borderRadius: '6px',
-                      border: '1px solid rgba(148,163,184,0.25)',
-                      background: 'rgba(15,23,42,0.65)',
+                      border: '1px solid var(--dsw-alias-border-l2)',
+                      background: 'var(--dsw-alias-markdown-code-block)',
                       color: 'inherit',
                       fontSize: '12px',
                     },
@@ -1373,8 +1859,8 @@ window.__ModuleLoader__.load({
                     style: {
                       padding: '6px 9px',
                       borderRadius: '6px',
-                      border: '1px solid rgba(148,163,184,0.25)',
-                      background: 'rgba(15,23,42,0.65)',
+                      border: '1px solid var(--dsw-alias-border-l2)',
+                      background: 'var(--dsw-alias-markdown-code-block)',
                       color: 'inherit',
                       fontSize: '12px',
                     },
@@ -1391,8 +1877,8 @@ window.__ModuleLoader__.load({
                       padding: '7px 14px',
                       borderRadius: '7px',
                       border: 'none',
-                      background: '#6366f1',
-                      color: '#fff',
+                      background: 'var(--tacit-accent-solid)',
+                      color: 'var(--dsw-alias-label-on-color)',
                       fontSize: '12.5px',
                       fontWeight: 600,
                       cursor: 'pointer',
@@ -1408,8 +1894,8 @@ window.__ModuleLoader__.load({
                         marginTop: '8px',
                         padding: '12px',
                         borderRadius: '8px',
-                        background: 'rgba(15,23,42,0.75)',
-                        border: '1px solid rgba(99,102,241,0.35)',
+                        background: 'var(--dsw-alias-markdown-code-block)',
+                        border: '1px solid color-mix(in srgb, var(--tacit-accent) 38%, transparent)',
                         fontSize: '12px',
                         display: 'flex',
                         flexDirection: 'column',
@@ -1423,11 +1909,11 @@ window.__ModuleLoader__.load({
                         simResult.evaluated.winning_policy_id || 'none'
                       } (${simResult.retrieved.usedTokens} tokens)`
                     ),
-                    h('div', { style: { color: '#cbd5e1' } }, simResult.evaluated.explanation),
+                    h('div', { style: { color: 'var(--dsw-alias-label-primary)' } }, simResult.evaluated.explanation),
                     (simResult.evaluated.resolution_trace || []).map((r) =>
                       h(
                         'div',
-                        { key: r.id, style: { fontFamily: 'var(--font-mono, monospace)', color: '#94a3b8' } },
+                        { key: r.id, style: { fontFamily: 'var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace)', color: 'var(--dsw-alias-label-secondary)' } },
                         `#${r.rank} ${r.id} [${r.kind}, strength=${r.strength}, reasons=${r.match_reasons.join('|')}]`
                       )
                     )
@@ -1441,8 +1927,8 @@ window.__ModuleLoader__.load({
                   style: {
                     padding: '14px 16px',
                     borderRadius: '10px',
-                    border: '1px solid rgba(148,163,184,0.2)',
-                    background: 'rgba(30,41,59,0.45)',
+                    border: '1px solid var(--dsw-alias-border-l2)',
+                    background: 'var(--dsw-alias-bg-layer-2)',
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '10px',
@@ -1456,7 +1942,7 @@ window.__ModuleLoader__.load({
                 (overview?.activity || []).length === 0
                   ? h(
                       'div',
-                      { style: { fontSize: '12px', color: '#94a3b8' } },
+                      { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' } },
                       'No turn injections recorded yet in this process. Run a turn or click "Evaluate Retrieval & Gate Verdict" on the left.'
                     )
                   : (overview.activity || []).slice(0, 15).map((act) =>
@@ -1467,27 +1953,27 @@ window.__ModuleLoader__.load({
                           style: {
                             padding: '9px 11px',
                             borderRadius: '7px',
-                            background: 'rgba(15,23,42,0.55)',
-                            border: '1px solid rgba(148,163,184,0.14)',
+                            background: 'var(--dsw-alias-markdown-code-block)',
+                            border: '1px solid var(--dsw-alias-border-l1)',
                             fontSize: '12px',
                           },
                         },
                         h(
                           'div',
                           { style: { display: 'flex', justifyContent: 'space-between', fontWeight: 600 } },
-                          h('span', { style: { color: '#818cf8' } }, act.type),
-                          h('span', { style: { color: '#64748b', fontSize: '11px' } }, act.timestamp)
+                          h('span', { style: { color: 'var(--tacit-accent)' } }, act.type),
+                          h('span', { style: { color: 'var(--dsw-alias-label-tertiary)', fontSize: '11px' } }, act.timestamp)
                         ),
                         act.matchedIds &&
                           h(
                             'div',
-                            { style: { marginTop: '4px', fontFamily: 'var(--font-mono, monospace)' } },
+                            { style: { marginTop: '4px', fontFamily: 'var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace)' } },
                             `Matched: ${act.matchedIds.join(', ')}`
                           ),
                         act.explanation &&
-                          h('div', { style: { marginTop: '4px', color: '#cbd5e1' } }, act.explanation),
+                          h('div', { style: { marginTop: '4px', color: 'var(--dsw-alias-label-primary)' } }, act.explanation),
                         act.reason &&
-                          h('div', { style: { marginTop: '4px', color: '#fca5a5' } }, act.reason)
+                          h('div', { style: { marginTop: '4px', color: 'var(--tacit-red)' } }, act.reason)
                       )
                     )
               )
@@ -1507,8 +1993,8 @@ window.__ModuleLoader__.load({
                     justifyContent: 'space-between',
                     padding: '12px 16px',
                     borderRadius: '10px',
-                    background: 'rgba(30,41,59,0.5)',
-                    border: '1px solid rgba(148,163,184,0.18)',
+                    background: 'var(--dsw-alias-bg-layer-2)',
+                    border: '1px solid var(--dsw-alias-border-l1)',
                   },
                 },
                 h(
@@ -1521,7 +2007,7 @@ window.__ModuleLoader__.load({
                   ),
                   h(
                     'div',
-                    { style: { fontSize: '12px', color: '#94a3b8', marginTop: '2px' } },
+                    { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', marginTop: '2px' } },
                     'Stage 1: Instant deterministic Retriever & Gate check (0 tokens). Stage 2: Full decision rubric verification against expected & unacceptable decisions.'
                   )
                 ),
@@ -1538,8 +2024,8 @@ window.__ModuleLoader__.load({
                         padding: '7px 13px',
                         borderRadius: '7px',
                         border: 'none',
-                        background: '#10b981',
-                        color: '#fff',
+                        background: 'var(--tacit-green-solid)',
+                        color: 'var(--dsw-alias-label-on-color)',
                         fontSize: '12px',
                         fontWeight: 600,
                         cursor: 'pointer',
@@ -1556,9 +2042,9 @@ window.__ModuleLoader__.load({
                       style: {
                         padding: '7px 13px',
                         borderRadius: '7px',
-                        border: '1px solid rgba(99,102,241,0.45)',
-                        background: 'rgba(99,102,241,0.16)',
-                        color: '#a5b4fc',
+                        border: '1px solid color-mix(in srgb, var(--tacit-accent) 42%, transparent)',
+                        background: 'color-mix(in srgb, var(--tacit-accent) 15%, transparent)',
+                        color: 'var(--tacit-accent-strong)',
                         fontSize: '12px',
                         fontWeight: 600,
                         cursor: 'pointer',
@@ -1577,11 +2063,11 @@ window.__ModuleLoader__.load({
                       padding: '10px 14px',
                       borderRadius: '8px',
                       background:
-                        regReport.failed === 0 ? 'rgba(16,185,129,0.14)' : 'rgba(239,68,68,0.14)',
+                        regReport.failed === 0 ? 'color-mix(in srgb, var(--tacit-green) 14%, transparent)' : 'color-mix(in srgb, var(--tacit-red) 14%, transparent)',
                       border:
                         regReport.failed === 0
-                          ? '1px solid rgba(16,185,129,0.35)'
-                          : '1px solid rgba(239,68,68,0.35)',
+                          ? '1px solid color-mix(in srgb, var(--tacit-green) 35%, transparent)'
+                          : '1px solid color-mix(in srgb, var(--tacit-red) 38%, transparent)',
                       fontSize: '13px',
                       fontWeight: 600,
                     },
@@ -1603,10 +2089,10 @@ window.__ModuleLoader__.load({
                         borderRadius: '9px',
                         border: runItem
                           ? runItem.passed
-                            ? '1px solid rgba(16,185,129,0.4)'
-                            : '1px solid rgba(239,68,68,0.45)'
-                          : '1px solid rgba(148,163,184,0.18)',
-                        background: 'rgba(30,41,59,0.45)',
+                            ? '1px solid color-mix(in srgb, var(--tacit-green) 38%, transparent)'
+                            : '1px solid color-mix(in srgb, var(--tacit-red) 40%, transparent)'
+                          : '1px solid var(--dsw-alias-border-l1)',
+                        background: 'var(--dsw-alias-bg-layer-2)',
                       },
                     },
                     h(
@@ -1625,9 +2111,9 @@ window.__ModuleLoader__.load({
                                 fontSize: '11px',
                                 fontWeight: 700,
                                 background: runItem.passed
-                                  ? 'rgba(16,185,129,0.2)'
-                                  : 'rgba(239,68,68,0.2)',
-                                color: runItem.passed ? '#34d399' : '#f87171',
+                                  ? 'color-mix(in srgb, var(--tacit-green) 18%, transparent)'
+                                  : 'color-mix(in srgb, var(--tacit-red) 18%, transparent)',
+                                color: runItem.passed ? 'var(--tacit-green)' : 'var(--tacit-red)',
                               },
                             },
                             runItem.passed ? 'PASS' : 'FAIL'
@@ -1635,13 +2121,13 @@ window.__ModuleLoader__.load({
                         h('span', { style: { fontSize: '13.5px', fontWeight: 600 } }, reg.title),
                         h(
                           'span',
-                          { style: { fontSize: '11px', color: '#64748b', fontFamily: 'var(--font-mono, monospace)' } },
+                          { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)', fontFamily: 'var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace)' } },
                           reg.id
                         )
                       ),
                       h(
                         'span',
-                        { style: { fontSize: '11.5px', color: '#94a3b8' } },
+                        { style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)' } },
                         `Expected verdict: ${(reg.expected_evaluation?.verdict || 'allow').toUpperCase()} · Must retrieve: ${(
                           reg.expected_retrieval?.must_include || []
                         ).join(', ')}`
@@ -1649,12 +2135,12 @@ window.__ModuleLoader__.load({
                     ),
                     h(
                       'div',
-                      { style: { fontSize: '12px', color: '#cbd5e1', marginTop: '6px', lineHeight: 1.45 } },
+                      { style: { fontSize: '12px', color: 'var(--dsw-alias-label-primary)', marginTop: '6px', lineHeight: 1.45 } },
                       `Scenario: "${reg.scenario?.prompt}"`
                     ),
                     h(
                       'div',
-                      { style: { fontSize: '12px', color: '#94a3b8', marginTop: '4px' } },
+                      { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', marginTop: '4px' } },
                       `Expected Decision: ${reg.expected_decision}`
                     ),
                     runItem &&
@@ -1664,10 +2150,10 @@ window.__ModuleLoader__.load({
                           style: {
                             marginTop: '6px',
                             paddingTop: '6px',
-                            borderTop: '1px solid rgba(148,163,184,0.14)',
+                            borderTop: '1px solid var(--dsw-alias-border-l1)',
                             fontSize: '11.5px',
-                            fontFamily: 'var(--font-mono, monospace)',
-                            color: '#94a3b8',
+                            fontFamily: 'var(--ds-font-family-code, ui-monospace, SFMono-Regular, Menlo, monospace)',
+                            color: 'var(--dsw-alias-label-secondary)',
                           },
                         },
                         `Actual Retrieved: [${runItem.stage1.retrieved_ids.join(', ')}] | Actual Verdict: ${runItem.stage1.actual_verdict.toUpperCase()} | Winner: ${runItem.stage1.actual_winner}`
@@ -1675,13 +2161,185 @@ window.__ModuleLoader__.load({
                   )
                 })
               )
-            )
+            ),
+
+          // TAB 5: GUIDE & TUTORIALS (bundled README / user guide / tutorials,
+          // served by GET /api/tacit/docs and rendered in-panel)
+          activeTab === 'guide' &&
+            h(
+              'div',
+              { style: { display: 'flex', gap: '18px', alignItems: 'flex-start' } },
+              // Left rail: bundled doc selector
+              h(
+                'div',
+                {
+                  style: {
+                    width: '212px',
+                    flexShrink: 0,
+                    position: 'sticky',
+                    top: 0,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px',
+                  },
+                },
+                h(
+                  'div',
+                  {
+                    style: {
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.07em',
+                      color: 'var(--dsw-alias-label-tertiary)',
+                      marginBottom: '2px',
+                    },
+                  },
+                  'Bundled Docs'
+                ),
+                (docsList || []).map((doc) =>
+                  h(
+                    'button',
+                    {
+                      key: doc.id,
+                      type: 'button',
+                      onClick: () => openDoc(doc.id),
+                      style: {
+                        textAlign: 'left',
+                        padding: '9px 12px',
+                        borderRadius: 'var(--dsw-radius-sm, 8px)',
+                        border:
+                          activeDoc && activeDoc.id === doc.id
+                            ? '1px solid color-mix(in srgb, var(--tacit-accent) 42%, transparent)'
+                            : '1px solid var(--dsw-alias-border-l1)',
+                        background:
+                          activeDoc && activeDoc.id === doc.id
+                            ? 'color-mix(in srgb, var(--tacit-accent) 13%, transparent)'
+                            : 'var(--dsw-alias-bg-layer-1)',
+                        color:
+                          activeDoc && activeDoc.id === doc.id
+                            ? 'var(--tacit-accent-strong)'
+                            : 'var(--dsw-alias-label-primary)',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '2px',
+                      },
+                    },
+                    h('div', { style: { fontSize: '12.5px', fontWeight: 600 } }, doc.title),
+                    h(
+                      'div',
+                      { style: { fontSize: '10.5px', color: 'var(--dsw-alias-label-tertiary)' } },
+                      `${doc.id} · ${(doc.size / 1024).toFixed(1)} KB`
+                    )
+                  )
+                ),
+                docsList === null &&
+                  h(
+                    'div',
+                    { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' } },
+                    'Loading docs…'
+                  ),
+                docsList &&
+                  docsList.length === 0 &&
+                  h(
+                    'div',
+                    { style: { fontSize: '12px', color: 'var(--dsw-alias-label-tertiary)' } },
+                    'No bundled docs found in plugin/docs/.'
+                  )
+              ),
+              // Right pane: rendered doc content
+              h(
+                'div',
+                { style: { flex: 1, minWidth: 0 } },
+                activeDoc
+                  ? h(
+                      'div',
+                      null,
+                      h(
+                        'div',
+                        {
+                          style: {
+                            marginBottom: '10px',
+                            display: 'flex',
+                            alignItems: 'baseline',
+                            gap: '10px',
+                            borderBottom: '1px solid var(--dsw-alias-border-l1)',
+                            paddingBottom: '10px',
+                          },
+                        },
+                        h(
+                          'div',
+                          { style: { fontSize: '15px', fontWeight: 700, color: 'var(--dsw-alias-label-primary)' } },
+                          activeDoc.title
+                        ),
+                        h(
+                          'div',
+                          { style: { fontSize: '11px', color: 'var(--dsw-alias-label-tertiary)' } },
+                          activeDoc.id
+                        )
+                      ),
+                      h(MarkdownDoc, { content: activeDoc.content })
+                    )
+                  : docLoading
+                    ? h(
+                        'div',
+                        {
+                          style: {
+                            padding: '24px 0',
+                            color: 'var(--dsw-alias-label-secondary)',
+                            fontSize: '12.5px',
+                          },
+                        },
+                        'Loading document…'
+                      )
+                    : h(
+                        'div',
+                        {
+                          style: {
+                            padding: '28px 4px',
+                            color: 'var(--dsw-alias-label-secondary)',
+                            fontSize: '12.5px',
+                            lineHeight: 1.7,
+                            maxWidth: '560px',
+                          },
+                        },
+                        h(
+                          'div',
+                          {
+                            style: {
+                              fontWeight: 600,
+                              marginBottom: '6px',
+                              color: 'var(--dsw-alias-label-primary)',
+                            },
+                          },
+                          'Guide & Tutorials'
+                        ),
+                        'Select a bundled document on the left to read it here — the repository README (overview & quick start), the full User Guide (YAML schemas, storage hierarchy, agent tools, gates, HTTP API), and 7 hands-on Tutorials. Rendering follows your DSH light/dark theme automatically.'
+                      )
+              )
+            ),
         )
       )
     }
 
     return {
       apply(ctx) {
+        // Mount the scoped `--tacit-*` theme tokens once. Light values are the
+        // CSS defaults; `body[data-ds-dark-theme] .tacit-scope` overrides them
+        // when the host flips appearance — pure CSS, no re-render, no JS theme
+        // subscription needed. Removed from <head> on plugin dispose.
+        ctx.effect(() => {
+          const tag = document.createElement('style')
+          tag.dataset.plugin = '@local/dsh-tacit-knowledge'
+          tag.dataset.pluginCss = '@local/dsh-tacit-knowledge/tacit-theme'
+          tag.textContent = TACIT_THEME_CSS
+          document.head.appendChild(tag)
+          return () => {
+            tag.remove()
+          }
+        }, 'tacit-knowledge: scoped theme tokens')
+
         // DSH locale service (dsh-client-locale) API: register / subscribe /
         // getSnapshot / bind — there is no `locale.t`. Flat dictionaries keyed
         // "section.key"; keep in sync with locale/en.json and locale/zh.json.

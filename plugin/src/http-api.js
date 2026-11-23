@@ -1,8 +1,26 @@
+import path from 'node:path'
+import fs from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { runRegressionSuite } from './learner.js'
 import { evaluateTacitDecision } from './evaluator.js'
 import { retrieveContextualKnowledge, formatAlwaysOnConstitution } from './retriever.js'
 
 const MAX_BODY_BYTES = 256 * 1024
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const BUNDLED_DOCS_DIR = path.join(__dirname, '..', 'docs')
+
+const DOC_TITLES = {
+  'README.md': 'Overview & Quick Start',
+  'user-guide.md': 'User Guide',
+  'tutorials.md': 'Hands-on Tutorials',
+}
+
+function loadBundledDoc(file) {
+  const safe = path.basename(file)
+  const full = path.join(BUNDLED_DOCS_DIR, safe)
+  if (!full.startsWith(BUNDLED_DOCS_DIR)) throw new Error('Invalid doc path')
+  return fs.promises.readFile(full, 'utf8')
+}
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -270,6 +288,44 @@ export function registerTacitHttpApi(ctx, store) {
         sendJson(res, 200, { ok: true, config: updated })
       },
       'dsh-tacit-knowledge:api-config'
+    )
+
+    // 9. GET /api/tacit/docs[?id=<file>] — bundled guide & tutorials markdown
+    //    Without `id`: list available docs. With `id`: return one doc's content.
+    const docsCache = new Map()
+    registerExact(
+      '/api/tacit/docs',
+      async (req, res) => {
+        const url = new URL(req.url || '/api/tacit/docs', 'http://localhost')
+        const id = url.searchParams.get('id')
+        if (!id) {
+          const docs = []
+          for (const [file, title] of Object.entries(DOC_TITLES)) {
+            try {
+              const stat = await fs.promises.stat(path.join(BUNDLED_DOCS_DIR, file))
+              docs.push({ id: file, title, size: stat.size })
+            } catch {
+              // bundled doc missing — skip
+            }
+          }
+          sendJson(res, 200, { ok: true, docs })
+          return
+        }
+        if (!Object.prototype.hasOwnProperty.call(DOC_TITLES, path.basename(id))) {
+          sendJson(res, 404, { error: `Unknown doc: ${id}` })
+          return
+        }
+        let content = docsCache.get(id)
+        if (content === undefined) {
+          content = await loadBundledDoc(id)
+          docsCache.set(id, content)
+        }
+        sendJson(res, 200, {
+          ok: true,
+          doc: { id: path.basename(id), title: DOC_TITLES[path.basename(id)], content },
+        })
+      },
+      'dsh-tacit-knowledge:api-docs'
     )
   })
 }

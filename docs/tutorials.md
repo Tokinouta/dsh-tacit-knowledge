@@ -14,6 +14,8 @@ This tutorial collection walks you through 7 real-world workflows with `@local/d
 - **[Tutorial 6: Model Intentional Operational Ambiguity (Layer 5) & Workspace Overrides](#tutorial-6-model-intentional-operational-ambiguity-layer-5--workspace-overrides)** (10 mins)
 - **[Tutorial 7: Lock In Your Rules with the Two-Stage Preference Regression Suite](#tutorial-7-lock-in-your-rules-with-the-two-stage-preference-regression-suite)** (10 mins)
 
+> Tip: every tutorial below can also be read inside DSH itself — open **Tacit Knowledge Studio → Guide & Tutorials (`Tab 5`)**, and this document (plus the User Guide and README) renders in-panel with full light/dark theme support.
+
 ---
 
 ## Tutorial 1: Explore & Simulate Your Tacit Knowledge in the Web Studio

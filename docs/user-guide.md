@@ -422,8 +422,19 @@ Implemented in [client.js](<../plugin/client.js>):
      - **Right column**: Live log of retrieval injections, pre-execute gate blocks, and candidate proposals across active sessions.
    - **Tab 4 — Preference Regression Suite (`Regression Suite`)**:
      - Click **Run Stage 1 (0-Token Fast)** or **Run Stage 2 (Full Rubric)** to execute all regression cases in `regressions/` and inspect per-case retrieval matches, gate verdicts, and rubric checks.
+   - **Tab 5 — Guide & Tutorials (`Guide & Tutorials`)**:
+     - Renders the plugin's bundled documentation — the repository **README** (overview & quick start), the **User Guide** (this document), and the **Hands-On Tutorials** — directly inside the Studio via `GET /api/tacit/docs`.
+     - The left rail lists each bundled doc with its file id and size; the right pane renders the Markdown (headings, lists, tables, fenced code blocks, blockquotes) with an in-house dependency-free renderer.
 2. **Session Header Utility Pill (`conversation.session.header.utilities`)**:
    - Appears in the top-right utility bar of every chat session (`Tacit · 14 active` + golden badge when candidates are waiting in the Inbox). Clicking it opens the **Tacit Knowledge Studio**.
+
+### Light / Dark Theme Support
+
+The entire Studio and the Header Pill follow the main DSH appearance setting (Settings → Appearance → Light / Dark / System):
+
+- Neutral surfaces, borders, text hierarchy, and state colors all consume the host's `--dsw-alias-*` CSS custom properties (`bg-base`, `bg-layer-1/2`, `border-l1/l2`, `label-primary/secondary/tertiary`, `markdown-code-block`, `markdown-inline-code`, `link`, `state-error-primary`, …), which the DSH theme redefines under `body[data-ds-dark-theme]`.
+- Tacit-specific accents (layer colors, strength badges, lens teal) are declared as scoped `--tacit-*` tokens in a `<style>` tag injected by the plugin's `apply()` (removed on dispose). Light values are the CSS defaults; dark overrides live under `body[data-ds-dark-theme] .tacit-scope`. Both the Studio root and the Header Pill carry the `tacit-scope` class.
+- Because switching is pure CSS variable resolution (plus `color-mix()` tints), flipping the DSH theme restyles every surface instantly with no re-render, no JS theme subscription, and no plugin reload.
 
 ---
 
@@ -433,14 +444,15 @@ Registered in [http-api.js](<../plugin/src/http-api.js>) on `ctx.webServer` (aut
 
 | Method & Path | Request Body / Query | Description |
 | --- | --- | --- |
-| `GET /api/tacit/state?workspace=<path>` | Optional `workspace` query param | Returns `{ config, index, policies, lenses, candidates, regressions, turnActivities, globalRoot, workspaceRoot }`. |
+| `GET /api/tacit/overview?workspace=<path>&sessionId=<id>` | Optional `workspace` and `sessionId` query params | Returns `{ config, counts, policies, lenses, candidates, regressions, activity, constitutionPreview, globalRoot, workspaceRoot }` — powers the Studio's Explorer, Inbox, and Inspector tabs and the Header Pill. |
 | `POST /api/tacit/item/save` | `{ folder, item, rawYaml?, scope? }` | Validates and writes a YAML item into `policies`, `lenses`, `candidates`, or `regressions`, then rebuilds `index.json`. |
 | `POST /api/tacit/item/delete` | `{ folder, id, scope? }` | Deletes `<folder>/<id>.yaml` and updates `index.json`. |
 | `POST /api/tacit/candidate/decide` | `{ id, decision: "approve" \| "reject", edits? }` | Approves a pending candidate into `policies/` or `lenses/` (with optional edits) or rejects and deletes it. |
 | `POST /api/tacit/regression/run` | `{ id?, mode: "stage1" \| "stage2", workspace? }` | Runs one or all regression cases and returns `{ mode, total, passed, failed, results }`. |
 | `POST /api/tacit/regression/promote` | `{ sourceId, overrides? }` | Generates a new `PreferenceRegression` YAML in `regressions/` from an existing policy or lens ID. |
-| `POST /api/tacit/evaluate` | `{ proposed_action, target_tool?, target_args?, context_signals? }` | Runs the 4-rule Conflict Resolution Evaluator and returns the verdict + resolution trace. |
-| `POST /api/tacit/retrieve` | `{ query, domain?, kind?, tools?, paths? }` | Runs the multi-signal Retriever and returns matched items + `<tacit-context-packet>`. |
+| `POST /api/tacit/simulate` | `{ prompt?, tools?, keywords?, paths?, workspace? }` | Runs the Retriever + Evaluator against a hypothetical action/signals — powers the Inspector's Gate Simulator (retrieved items, gate verdict, resolution trace). |
+| `POST /api/tacit/config` | `{ config, scopeLevel?, workspaceDir? }` | Updates `value_priority` / `retrieval` / `gate` settings in `config.yaml` (global or workspace scope). |
+| `GET /api/tacit/docs` | none (or `?id=<file>`) | Without `id`: lists the bundled docs `{ ok, docs: [{ id, title, size }] }`. With `id` (one of `README.md`, `user-guide.md`, `tutorials.md`): returns `{ ok, doc: { id, title, content } }` with the full Markdown text — this powers the Studio's Guide & Tutorials tab. |
 
 ---
 
