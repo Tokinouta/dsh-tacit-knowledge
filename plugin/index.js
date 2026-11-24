@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { TacitKnowledgeStore, resolveDshModule } from './src/store.js'
 import { formatAlwaysOnConstitution, retrieveContextualKnowledge } from './src/retriever.js'
@@ -13,19 +14,23 @@ const bundledSkillDir = path.join(__dirname, 'skills')
 const dshLlm = resolveDshModule('@deepseek-ai/dsh-llm')
 const dshSkillFs = resolveDshModule('@deepseek-ai/dsh-skill-filesystem')
 
-function makeUserMessage(text) {
-  if (dshLlm?.createUserMessage) {
-    return dshLlm.createUserMessage({
-      content: [{ type: 'text', text }],
-      source: { kind: 'user' },
-    })
-  }
-  return {
-    role: 'user',
-    content: [{ type: 'text', text }],
-    source: { kind: 'user' },
-    timestamp: Date.now(),
-  }
+export function makeUserMessage(text, { createUserMessage } = {}) {
+  const content = [{ type: 'text', text }]
+  const source = { kind: 'user' }
+  const factory = createUserMessage === undefined ? dshLlm?.createUserMessage : createUserMessage
+  const base =
+    (typeof factory === 'function' ? factory({ content, source }) : null) || {
+      role: 'user',
+      content,
+      source,
+      timestamp: Date.now(),
+    }
+  // Every spliced message must be an "identified message": DSH's session loader
+  // fails closed on load ("session event at seq N lacks an identified message"
+  // -> SessionPersistenceCorruptionError) when a user/message event lacks a
+  // non-empty string id, so a single id-less message corrupts the whole log.
+  const id = typeof base.id === 'string' && base.id !== '' ? base.id : randomUUID()
+  return { ...base, id }
 }
 
 function extractTextFromMessages(messages = []) {
