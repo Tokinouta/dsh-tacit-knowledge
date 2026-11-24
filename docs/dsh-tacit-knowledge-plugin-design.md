@@ -472,6 +472,7 @@ The plugin registers **5 tools** (with clean JSON Schemas compatible with Gemini
        - Chinese: `/(不要|别用|不对|不是这样|先看|不能直接|为什么不|不应该|以后都|记住|静默|坑)/`
        - English: `/\b(don't|do not|never|wait|no,|not like that|instead of|wrong|always check|stop using)\b/i`
    - Only when the heuristic filter trips, the Host spawns an asynchronous background extraction task (never blocking turn completion) that analyzes the user message + preceding assistant action, writes a draft YAML into `candidates/`, and pushes a live update to the Web UI Candidate Inbox badge.
+   - **Implementation note (2026-11-24, noise hardening)**: the shipped detector additionally (a) reads *only human-authored text* — the pre-step claimed batch is filtered by `source.kind === 'user'` plus `source.rpcId` (machine-spliced `user` messages without an rpcId are rejected unless they lack machine prefixes), so mnemon snapshots, runtime context, skill catalogs, and this plugin's own `<tacit-context-packet>` can never be re-learned as user corrections; (b) implements the fallback-only rule above literally (turns in which `tacit_propose_candidate` was called are skipped); (c) anchors taboo keywords to clause-initial imperative position / second-person directives — bare "never/avoid/prefer/instead of" anywhere in a message (ordinary task language) no longer triggers. Measured on 25 real-work transcripts: 17 hits / 92 messages (18.5%, ~13 false positives, self-trigger loop included) → 3 hits / 84 human messages (3.6%), with all 3 surviving hits genuine corrections.
 
 ---
 

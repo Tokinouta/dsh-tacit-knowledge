@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { TacitKnowledgeStore, resolveDshModule } from './src/store.js'
 import { formatAlwaysOnConstitution, retrieveContextualKnowledge } from './src/retriever.js'
 import { checkToolPreExecuteGate } from './src/evaluator.js'
-import { autoStageCandidateFromTurn } from './src/learner.js'
+import { autoStageCandidateFromTurn, extractHumanTextFromMessages } from './src/learner.js'
 import { registerTacitTools } from './src/tools.js'
 import { registerTacitHttpApi } from './src/http-api.js'
 
@@ -145,7 +145,27 @@ export function apply(ctx) {
 
   // 6. Attach Per-Agent Runtime Hooks (Tier 2 Contextual Retriever, Pre-Execute Policy Gate, and Turn-Stopping Learner)
   const attachAgentHooks = (agent) => {
+    // Per-turn learner state, keyed by turn number, insertion-ordered.
     const lastUserTextByTurn = new Map()
+    // Turns in which the agent already called `tacit_propose_candidate`
+    // explicitly: the safety net must stay silent there (design Q14 §5.4).
+    const turnsWithExplicitProposal = new Set()
+    let currentTurn = null
+    const MAX_TRACKED_TURNS = 60
+
+    const pruneTurnState = () => {
+      while (lastUserTextByTurn.size > MAX_TRACKED_TURNS) {
+        lastUserTextByTurn.delete(lastUserTextByTurn.keys().next().value)
+      }
+      while (turnsWithExplicitProposal.size > MAX_TRACKED_TURNS) {
+        turnsWithExplicitProposal.delete(turnsWithExplicitProposal.values().next().value)
+      }
+    }
+
+    const releaseTurnState = (turn) => {
+      lastUserTextByTurn.delete(turn)
+      turnsWithExplicitProposal.delete(turn)
+    }
 
     // 6a. Tier 2 Contextual Injection on `agent/pre-step`
     agent.ctx.on(
@@ -159,9 +179,18 @@ export function apply(ctx) {
         const sessionId = agent?.session?.id || 'global'
         const workspaceDir = agent?.session?.header?.cwd || null
         const incomingText = extractTextFromMessages(payload.messages || [])
-        if (incomingText) {
-          lastUserTextByTurn.set(payload.turn, incomingText)
+        currentTurn = payload.turn ?? currentTurn
+
+        // The learner only ever sees human-authored text: machine injections
+        // (mnemon snapshots, runtime context, skill catalogs, this plugin's
+        // own packets) must not be re-learned as user corrections.
+        const humanText = extractHumanTextFromMessages(payload.messages || [])
+        if (humanText && humanText.trim()) {
+          lastUserTextByTurn.set(payload.turn, humanText)
+        } else {
+          lastUserTextByTurn.delete(payload.turn)
         }
+        pruneTurnState()
 
         if (!incomingText || incomingText.trim().length === 0) {
           return decision
@@ -209,6 +238,12 @@ export function apply(ctx) {
 
     // 6b. Hard Policy Gate on `tools/pre-execute`
     agent.ctx.on('tools/pre-execute', async (exec, next) => {
+      // Track explicit elicitation so the turn-stopping safety net can stay
+      // silent for the same turn (fallback-only semantics, design Q14 §5.4).
+      const toolName = exec?.name || exec?.toolName || ''
+      if (toolName === 'tacit_propose_candidate' && currentTurn != null) {
+        turnsWithExplicitProposal.add(currentTurn)
+      }
       const gateDecision = checkToolPreExecuteGate(store, exec, {
         sessionId: agent?.session?.id || 'global',
         workspaceDir: agent?.session?.header?.cwd || null,
@@ -223,7 +258,14 @@ export function apply(ctx) {
     agent.ctx.on('agent/turn-stopping', async (payload) => {
       const config = store.loadConfig(agent?.session?.header?.cwd || null)
       if (!config.learner?.auto_extract_on_turn_stop) return
+      // Fallback only: if the agent already captured knowledge explicitly this
+      // turn, do not also auto-stage the same turn's text (design Q14 §5.4).
+      if (turnsWithExplicitProposal.has(payload.turn)) {
+        releaseTurnState(payload.turn)
+        return
+      }
       const userText = lastUserTextByTurn.get(payload.turn)
+      releaseTurnState(payload.turn)
       if (!userText) return
       autoStageCandidateFromTurn(store, {
         sessionId: agent?.session?.id || 'global',
