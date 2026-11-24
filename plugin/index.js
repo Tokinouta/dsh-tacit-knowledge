@@ -1,31 +1,14 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createRequire } from 'node:module'
-import { TacitKnowledgeStore } from './src/store.js'
+import { TacitKnowledgeStore, resolveDshModule } from './src/store.js'
 import { formatAlwaysOnConstitution, retrieveContextualKnowledge } from './src/retriever.js'
 import { checkToolPreExecuteGate } from './src/evaluator.js'
 import { autoStageCandidateFromTurn } from './src/learner.js'
 import { registerTacitTools } from './src/tools.js'
 import { registerTacitHttpApi } from './src/http-api.js'
 
-const require = createRequire(import.meta.url)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const bundledSkillDir = path.join(__dirname, 'skills')
-
-function resolveDshModule(pkgName) {
-  const candidates = [
-    pkgName,
-    `${process.env.HOME}/.nvm/versions/node/v26.9.0/lib/node_modules/@deepseek-ai/dsh/node_modules/${pkgName}`,
-  ]
-  for (const spec of candidates) {
-    try {
-      return require(spec)
-    } catch {
-      // try next
-    }
-  }
-  return null
-}
 
 const dshLlm = resolveDshModule('@deepseek-ai/dsh-llm')
 const dshSkillFs = resolveDshModule('@deepseek-ai/dsh-skill-filesystem')

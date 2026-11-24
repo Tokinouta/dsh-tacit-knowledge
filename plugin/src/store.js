@@ -6,24 +6,75 @@ import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
 
-// Resolve js-yaml from DSH's installed node_modules or fallback
-function loadYamlModule() {
-  const candidates = [
-    'js-yaml',
-    `${process.env.HOME}/.nvm/versions/node/v26.9.0/lib/node_modules/@deepseek-ai/dsh/node_modules/js-yaml`,
-    `${process.env.HOME}/.nvm/versions/node/v26.9.0/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-agent-preset-registry/node_modules/js-yaml`,
+// Candidate node_modules roots that may hold host-bundled packages
+// (js-yaml, @deepseek-ai/*), independent of install layout and profile.
+function dshModuleRoots() {
+  const roots = []
+  const seen = new Set()
+  const add = (root) => {
+    if (root && !seen.has(root)) {
+      seen.add(root)
+      roots.push(root)
+    }
+  }
+
+  // 1. The plugin loader that imported us lives inside the DSH install's
+  //    node_modules; its stack frames pin the root for any install layout.
+  const stack = new Error().stack || ''
+  for (const frame of stack.matchAll(/file:\/\/(.*\/node_modules\/)/g)) {
+    add(decodeURIComponent(frame[1]))
+  }
+
+  // 2. Explicit env hints when present.
+  if (process.env.DSH_INSTALL_DIR) add(path.join(process.env.DSH_INSTALL_DIR, 'node_modules'))
+  if (process.env.DSH_PROFILE_DIR) add(path.join(process.env.DSH_PROFILE_DIR, 'node_modules'))
+
+  // 3. Profile-local links (~/.dsh/profiles/<profile>/node_modules).
+  const dshHome = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
+  try {
+    for (const entry of fs.readdirSync(path.join(dshHome, 'profiles'), { withFileTypes: true })) {
+      if (entry.isDirectory()) add(path.join(dshHome, 'profiles', entry.name, 'node_modules'))
+    }
+  } catch {
+    // no ~/.dsh/profiles on this machine
+  }
+
+  // 4. Global installs: every nvm version, plus common npm/linuxbrew prefixes.
+  const globalPrefixes = [
+    '/home/linuxbrew/.linuxbrew/lib/node_modules',
+    '/usr/local/lib/node_modules',
+    '/usr/lib/node_modules',
   ]
-  for (const spec of candidates) {
+  try {
+    const nvmDir = path.join(os.homedir(), '.nvm', 'versions', 'node')
+    for (const entry of fs.readdirSync(nvmDir, { withFileTypes: true })) {
+      if (entry.isDirectory()) globalPrefixes.push(path.join(nvmDir, entry.name, 'lib', 'node_modules'))
+    }
+  } catch {
+    // nvm absent on this machine
+  }
+  for (const prefix of globalPrefixes) {
+    add(path.join(prefix, '@deepseek-ai', 'dsh', 'node_modules'))
+  }
+  return roots
+}
+
+// Resolve a host-bundled module by bare name from any DSH install root.
+// required: throw on failure (hard dependency); otherwise return null.
+export function resolveDshModule(pkgName, { required = false } = {}) {
+  const specs = [pkgName, ...dshModuleRoots().map((root) => path.join(root, pkgName))]
+  for (const spec of specs) {
     try {
       return require(spec)
     } catch {
-      // try next
+      // try next candidate
     }
   }
-  throw new Error('Could not resolve js-yaml module')
+  if (required) throw new Error(`Could not resolve ${pkgName} module`)
+  return null
 }
 
-export const yaml = loadYamlModule()
+export const yaml = resolveDshModule('js-yaml', { required: true })
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 export const DEFAULT_SEED_DIR = path.resolve(__dirname, '..', 'seeds')
