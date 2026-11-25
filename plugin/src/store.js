@@ -786,6 +786,14 @@ export class TacitKnowledgeStore {
   appendDurableActivity(entry) {
     try {
       if (this.activityConfig().persist === false) return
+      const compact = {}
+      for (const [key, value] of Object.entries(entry)) {
+        if (typeof value === 'string' && value.length > 300) {
+          compact[key] = value.slice(0, 300) + '…'
+        } else {
+          compact[key] = value
+        }
+      }
       const { max_file_mb } = this.activityConfig()
       const main = path.join(this.activeGlobalRoot, 'activity.jsonl')
       try {
@@ -803,7 +811,7 @@ export class TacitKnowledgeStore {
       } catch {
         // main file may not exist yet
       }
-      fs.appendFileSync(main, JSON.stringify(entry) + '\n', 'utf8')
+      fs.appendFileSync(main, JSON.stringify(compact) + '\n', 'utf8')
     } catch {
       // never let telemetry break the session
     }
