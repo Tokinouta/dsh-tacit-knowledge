@@ -2,7 +2,12 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { TacitKnowledgeStore, resolveDshModule } from './src/store.js'
-import { formatAlwaysOnConstitution, retrieveContextualKnowledge } from './src/retriever.js'
+import {
+  formatAlwaysOnConstitution,
+  retrieveContextualKnowledge,
+  extractPathMentions,
+  extractSkillNames,
+} from './src/retriever.js'
 import { checkToolPreExecuteGate } from './src/evaluator.js'
 import { autoStageCandidateFromTurn, extractHumanTextFromMessages } from './src/learner.js'
 import { registerTacitTools } from './src/tools.js'
@@ -150,6 +155,9 @@ export function apply(ctx) {
     // Turns in which the agent already called `tacit_propose_candidate`
     // explicitly: the safety net must stay silent there (design Q14 §5.4).
     const turnsWithExplicitProposal = new Set()
+    // P1.2 — per-turn tool-name set: tools already executed this turn feed
+    // later steps' retrieval as structured signals (triggers.tools).
+    const toolsByTurn = new Map()
     let currentTurn = null
     const MAX_TRACKED_TURNS = 60
 
@@ -160,11 +168,15 @@ export function apply(ctx) {
       while (turnsWithExplicitProposal.size > MAX_TRACKED_TURNS) {
         turnsWithExplicitProposal.delete(turnsWithExplicitProposal.values().next().value)
       }
+      while (toolsByTurn.size > MAX_TRACKED_TURNS) {
+        toolsByTurn.delete(toolsByTurn.keys().next().value)
+      }
     }
 
     const releaseTurnState = (turn) => {
       lastUserTextByTurn.delete(turn)
       turnsWithExplicitProposal.delete(turn)
+      toolsByTurn.delete(turn)
     }
 
     // 6a. Tier 2 Contextual Injection on `agent/pre-step`
@@ -196,11 +208,19 @@ export function apply(ctx) {
           return decision
         }
 
+        // P1.2 — structured signals: @-mentioned paths and invoked skills from
+        // the batch, plus tools already executed this turn. Text-only matching
+        // stays as the fallback; triggers.tools/path_globs now also fire from
+        // real runtime data instead of lucky substring hits.
+        const turnTools = toolsByTurn.get(payload.turn) || new Set()
         const retrieved = retrieveContextualKnowledge(
           store,
           {
             workspace: workspaceDir,
             prompt: incomingText,
+            paths: extractPathMentions(payload.messages || []),
+            skills: extractSkillNames(payload.messages || []),
+            tools: Array.from(turnTools),
           },
           {
             workspaceDir,
@@ -238,11 +258,18 @@ export function apply(ctx) {
 
     // 6b. Hard Policy Gate on `tools/pre-execute`
     agent.ctx.on('tools/pre-execute', async (exec, next) => {
+      const toolName = exec?.name || exec?.toolName || ''
       // Track explicit elicitation so the turn-stopping safety net can stay
       // silent for the same turn (fallback-only semantics, design Q14 §5.4).
-      const toolName = exec?.name || exec?.toolName || ''
       if (toolName === 'tacit_propose_candidate' && currentTurn != null) {
         turnsWithExplicitProposal.add(currentTurn)
+      }
+      // P1.2 — record executed tools as structured retrieval signals for the
+      // remaining steps of this turn.
+      if (toolName && currentTurn != null) {
+        const set = toolsByTurn.get(currentTurn) || new Set()
+        set.add(toolName)
+        toolsByTurn.set(currentTurn, set)
       }
       const gateDecision = checkToolPreExecuteGate(store, exec, {
         sessionId: agent?.session?.id || 'global',
@@ -267,12 +294,22 @@ export function apply(ctx) {
       const userText = lastUserTextByTurn.get(payload.turn)
       releaseTurnState(payload.turn)
       if (!userText) return
-      autoStageCandidateFromTurn(store, {
-        sessionId: agent?.session?.id || 'global',
-        turn: payload.turn,
-        userText,
-        workspaceDir: agent?.session?.header?.cwd || null,
-      })
+      try {
+        autoStageCandidateFromTurn(store, {
+          sessionId: agent?.session?.id || 'global',
+          turn: payload.turn,
+          userText,
+          workspaceDir: agent?.session?.header?.cwd || null,
+        })
+      } catch (err) {
+        // Store validation (content_secret / content_too_large) or write
+        // failures must never break the host session's turn lifecycle.
+        store.recordTurnActivity(agent?.session?.id || 'global', {
+          type: 'learner_error',
+          stage: 'auto_stage',
+          error: String(err?.message || err).slice(0, 200),
+        })
+      }
     })
   }
 

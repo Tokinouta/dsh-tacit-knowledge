@@ -108,6 +108,19 @@ export const DEFAULT_CONFIG = {
     auto_extract_on_turn_stop: true,
     footnote_clarifier: true,
   },
+  activity: {
+    persist: true,
+    max_file_mb: 2,
+    keep_files: 5,
+  },
+  dream: {
+    enabled: true,
+    min_hours: 24,
+    min_sessions: 5,
+    scan_throttle_ms: 600000,
+    prune_pending_days: 60,
+    drift_min_age_days: 30,
+  },
 }
 
 export function slugifyId(text) {
@@ -121,6 +134,51 @@ export function slugifyId(text) {
 export function estimateTokens(text) {
   if (!text) return 0
   return Math.ceil(String(text).length / 3.8)
+}
+
+/**
+ * P4.1 — write validation limits (report.md §5 analogs).
+ */
+export const MAX_ITEM_BYTES = 102400
+
+export const CREDENTIAL_PATTERNS = [
+  { name: 'private_key', pattern: /-----BEGIN [A-Z ]*PRIVATE KEY-----/ },
+  {
+    name: 'bearer_token',
+    pattern: /\bBearer\s+[A-Za-z0-9._+/-]{20,}/,
+  },
+  {
+    name: 'known_token_shape',
+    pattern: /\b(sk-[A-Za-z0-9]{20,}|ghp_[A-Za-z0-9]{30,}|gho_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,})\b/,
+  },
+  {
+    name: 'secret_assignment',
+    pattern: /\b(api[_-]?key|apikey|secret|passwd|password|access[_-]?token|auth[_-]?token)\b["']?\s*[:=]\s*["']?[A-Za-z0-9+/_-]{16,}/i,
+  },
+]
+
+export function validateSerializedItem(serialized) {
+  const bytes = Buffer.byteLength(serialized, 'utf8')
+  if (bytes > MAX_ITEM_BYTES) {
+    throw Object.assign(
+      new Error(
+        `content_too_large: serialized item is ${bytes} bytes (limit ${MAX_ITEM_BYTES}); demote detail into a linked topic file or shorten the body`
+      ),
+      { code: 'content_too_large', bytes }
+    )
+  }
+  for (const { name, pattern } of CREDENTIAL_PATTERNS) {
+    const m = pattern.exec(serialized)
+    if (m) {
+      throw Object.assign(
+        new Error(
+          `content_secret: item appears to contain a credential or API key (matched ${name} near "${m[0].slice(0, 24)}…"); remove it before writing. If the credential is real, rotate it.`
+        ),
+        { code: 'content_secret', patternName: name }
+      )
+    }
+  }
+  return true
 }
 
 export class TacitKnowledgeStore {
@@ -205,6 +263,12 @@ export class TacitKnowledgeStore {
             }
             if (parsed.learner && typeof parsed.learner === 'object') {
               Object.assign(base.learner, parsed.learner)
+            }
+            if (parsed.activity && typeof parsed.activity === 'object') {
+              Object.assign(base.activity, parsed.activity)
+            }
+            if (parsed.dream && typeof parsed.dream === 'object') {
+              Object.assign(base.dream, parsed.dream)
             }
           }
         } catch {
@@ -413,10 +477,17 @@ export class TacitKnowledgeStore {
     const scopeLevel = options.scopeLevel || item.scope?.level || 'global'
     const rootDir = this.resolveTargetRoot(scopeLevel, options.workspaceDir)
     const id = slugifyId(item.id || item.title)
+    if (!/^[a-z0-9][a-z0-9-]*$/.test(id)) {
+      throw Object.assign(new Error(`invalid_id: slugified id "${id}" contains unsafe characters`), {
+        code: 'invalid_id',
+      })
+    }
     const clean = this.stripInternalFields({ ...item, id })
+    const serialized = yaml.dump(clean, { lineWidth: 120, noRefs: true })
+    validateSerializedItem(serialized)
     const filePath = path.join(rootDir, folder, `${id}.yaml`)
     const tmpPath = `${filePath}.tmp.${process.pid}`
-    fs.writeFileSync(tmpPath, yaml.dump(clean, { lineWidth: 120, noRefs: true }), 'utf8')
+    fs.writeFileSync(tmpPath, serialized, 'utf8')
     fs.renameSync(tmpPath, filePath)
     this.rebuildIndex(rootDir)
     return { ...clean, _file: filePath, _filename: `${id}.yaml`, _sourceScope: scopeLevel }
@@ -667,15 +738,151 @@ export class TacitKnowledgeStore {
 
   recordTurnActivity(sessionId, entry) {
     const key = sessionId || 'global'
-    const list = this.turnLedger.get(key) || []
-    list.unshift({
+    const stamped = {
       id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       timestamp: new Date().toISOString(),
       sessionId: key,
       ...entry,
-    })
+    }
+    const list = this.turnLedger.get(key) || []
+    list.unshift(stamped)
     if (list.length > 60) list.length = 60
     this.turnLedger.set(key, list)
+    this.appendDurableActivity(stamped)
+    return stamped
+  }
+
+  /**
+   * P1.3 — durable append-only activity log at the global root.
+   * Rotation: activity.jsonl -> activity.1.jsonl -> … (keep_files total).
+   * Persistence failures are swallowed: the log must never break a host session.
+   */
+  activityConfig() {
+    if (!this._activityCfg) {
+      let cfg = DEFAULT_CONFIG.activity
+      try {
+        const parsed = yaml.load(
+          fs.readFileSync(path.join(this.activeGlobalRoot, 'config.yaml'), 'utf8')
+        )
+        if (parsed?.activity && typeof parsed.activity === 'object') {
+          cfg = { ...DEFAULT_CONFIG.activity, ...parsed.activity }
+        }
+      } catch {
+        // fall back to defaults
+      }
+      this._activityCfg = cfg
+    }
+    return this._activityCfg
+  }
+
+  activityFiles() {
+    const keep = Math.max(1, Number(this.activityConfig().keep_files) || 5)
+    const files = []
+    for (let i = keep - 1; i >= 1; i--) files.push(path.join(this.activeGlobalRoot, `activity.${i}.jsonl`))
+    files.push(path.join(this.activeGlobalRoot, 'activity.jsonl'))
+    return files
+  }
+
+  appendDurableActivity(entry) {
+    try {
+      if (this.activityConfig().persist === false) return
+      const { max_file_mb } = this.activityConfig()
+      const main = path.join(this.activeGlobalRoot, 'activity.jsonl')
+      try {
+        const st = fs.statSync(main)
+        if (st.size > Math.max(0.1, Number(max_file_mb) || 2) * 1024 * 1024) {
+          const keep = Math.max(1, Number(this.activityConfig().keep_files) || 5)
+          const oldest = path.join(this.activeGlobalRoot, `activity.${keep - 1}.jsonl`)
+          if (fs.existsSync(oldest)) fs.unlinkSync(oldest)
+          for (let i = keep - 2; i >= 1; i--) {
+            const from = path.join(this.activeGlobalRoot, `activity.${i}.jsonl`)
+            if (fs.existsSync(from)) fs.renameSync(from, path.join(this.activeGlobalRoot, `activity.${i + 1}.jsonl`))
+          }
+          fs.renameSync(main, path.join(this.activeGlobalRoot, 'activity.1.jsonl'))
+        }
+      } catch {
+        // main file may not exist yet
+      }
+      fs.appendFileSync(main, JSON.stringify(entry) + '\n', 'utf8')
+    } catch {
+      // never let telemetry break the session
+    }
+  }
+
+  readDurableActivity({ since = null, types = null, limit = 1000 } = {}) {
+    const out = []
+    for (const file of this.activityFiles()) {
+      let text
+      try {
+        text = fs.readFileSync(file, 'utf8')
+      } catch {
+        continue
+      }
+      for (const line of text.split('\n')) {
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        let entry
+        try {
+          entry = JSON.parse(trimmed)
+        } catch {
+          continue
+        }
+        if (since && String(entry.timestamp || '') < String(since)) continue
+        if (types && types.length > 0 && !types.includes(entry.type)) continue
+        out.push(entry)
+      }
+    }
+    return out.slice(-Math.max(1, Number(limit) || 1000))
+  }
+
+  distinctSessionsSince(sinceIso = null) {
+    const sessions = new Set()
+    for (const entry of this.readDurableActivity({ since: sinceIso, limit: 100000 })) {
+      if (entry.sessionId) sessions.add(entry.sessionId)
+    }
+    return sessions.size
+  }
+
+  /**
+   * P4.2 — cross-process write lock for multi-file operations (dream, bulk edits).
+   * Single-file saves keep atomic tmp+rename; this guards compound sequences
+   * against last-writer-wins between Studio HTTP, agent tools, and dream.
+   */
+  withGlobalLock(fn) {
+    const lockPath = path.join(this.activeGlobalRoot, '.write.lock')
+    const STALE_MS = 5 * 60 * 1000
+    const deadline = Date.now() + 2000
+    let fd = null
+    for (;;) {
+      try {
+        fd = fs.openSync(lockPath, 'wx')
+        break
+      } catch {
+        try {
+          const st = fs.statSync(lockPath)
+          if (Date.now() - st.mtimeMs > STALE_MS) fs.unlinkSync(lockPath)
+        } catch {
+          // lock vanished between open and stat — retry immediately
+        }
+        if (Date.now() > deadline) {
+          throw Object.assign(new Error('lock_timeout: tacit store write lock busy'), {
+            code: 'lock_timeout',
+          })
+        }
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50)
+      }
+    }
+    try {
+      fs.writeSync(fd, `${process.pid} ${new Date().toISOString()}`)
+      return fn()
+    } finally {
+      try {
+        fs.closeSync(fd)
+      } catch {}
+      try {
+        fs.unlinkSync(lockPath)
+      } catch {}
+    }
   }
 
   getTurnActivity(sessionId = null) {

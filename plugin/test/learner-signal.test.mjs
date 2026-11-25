@@ -9,6 +9,7 @@
  */
 import assert from 'node:assert/strict'
 import { detectTacitSignalInText, extractHumanTextFromMessages } from '../src/learner.js'
+import { extractPathMentions, extractSkillNames } from '../src/retriever.js'
 
 // --- positives: genuine corrections must still trigger ---
 const pos = detectTacitSignalInText(
@@ -55,3 +56,30 @@ assert.equal(humanOnly, "Don't touch unrelated rows while migrating.", 'only hum
 assert.ok(detectTacitSignalInText(humanOnly)?.detected, 'genuine correction still detected after extraction')
 
 console.log(`learner-signal: all assertions passed (${negatives.length} noise cases rejected)`)
+
+// --- P1.2 signal extraction: @-mentioned paths ---
+const mentionBatch = [
+  {
+    source: { kind: 'user', rpcId: 'rpc-7' },
+    content: [{ type: 'text', text: 'Read @plugin/src/store.js and @docs/improvement-plan.md before editing @plugin/index.js' }],
+  },
+  { source: { kind: 'skill-invocation' }, content: [{ type: 'text', text: 'plain text without mentions' }] },
+  { source: { kind: 'user', rpcId: 'rpc-8' }, content: [{ type: 'text', text: 'also look at @"dir with spaces/notes.txt"' }] },
+]
+const paths = extractPathMentions(mentionBatch)
+assert.deepEqual(paths, ['plugin/src/store.js', 'docs/improvement-plan.md', 'plugin/index.js', 'dir with spaces/notes.txt'], 'path mentions harvested in order')
+
+const nonPathBatch = [
+  { source: { kind: 'user', rpcId: 'r' }, content: [{ type: 'text', text: 'email me at user@example.com and ping @john' }] },
+]
+assert.deepEqual(extractPathMentions(nonPathBatch), [], 'emails and bare usernames are not path mentions')
+
+// --- P1.2 signal extraction: invoked skill names ---
+const skillBatch = [
+  { source: { kind: 'skill-invocation' }, content: [{ type: 'text', text: '<skill_content name="writing-plans">\nbody…' }] },
+  { source: { kind: 'skill-catalog' }, content: [{ type: 'text', text: '<skill_content name="writing-plans"> dup' }] },
+  { source: { kind: 'user', rpcId: 'r2' }, content: [{ type: 'text', text: 'no markers here' }] },
+]
+assert.deepEqual(extractSkillNames(skillBatch), ['writing-plans'], 'skill names deduped from wrappers')
+
+console.log('learner-signal: P1.2 extraction assertions passed')

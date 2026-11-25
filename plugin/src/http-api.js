@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { runRegressionSuite } from './learner.js'
 import { evaluateTacitDecision } from './evaluator.js'
 import { retrieveContextualKnowledge, formatAlwaysOnConstitution } from './retriever.js'
+import { runDream } from './dream.js'
 
 const MAX_BODY_BYTES = 256 * 1024
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -90,6 +91,7 @@ export function registerTacitHttpApi(ctx, store) {
         const sessionId = url.searchParams.get('sessionId') || null
         const k = store.loadKnowledge(workspaceDir)
         const activity = store.getTurnActivity(sessionId)
+        const durableActivity = store.readDurableActivity({ limit: 50 })
         sendJson(res, 200, {
           globalRoot: k.globalRoot,
           workspaceRoot: k.workspaceRoot,
@@ -105,6 +107,7 @@ export function registerTacitHttpApi(ctx, store) {
           candidates: k.candidates,
           regressions: k.regressions,
           activity,
+          durableActivity,
           constitutionPreview: formatAlwaysOnConstitution(store, workspaceDir),
         })
       },
@@ -290,7 +293,30 @@ export function registerTacitHttpApi(ctx, store) {
       'dsh-tacit-knowledge:api-config'
     )
 
-    // 9. GET /api/tacit/docs[?id=<file>] — bundled guide & tutorials markdown
+    // 9. POST /api/tacit/dream — run memory consolidation (dryRun default)
+    registerExact(
+      '/api/tacit/dream',
+      async (req, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'Method not allowed' })
+          return
+        }
+        const body = await readJsonBody(req)
+        try {
+          const report = runDream(store, {
+            workspaceDir: body.workspaceDir || null,
+            dryRun: body.dryRun !== false,
+            force: body.force === true,
+          })
+          sendJson(res, 200, { ok: true, report })
+        } catch (err) {
+          sendJson(res, 500, { error: String(err?.message || err), code: err?.code })
+        }
+      },
+      'dsh-tacit-knowledge:api-dream'
+    )
+
+    // 10. GET /api/tacit/docs[?id=<file>] — bundled guide & tutorials markdown
     //    Without `id`: list available docs. With `id`: return one doc's content.
     const docsCache = new Map()
     registerExact(

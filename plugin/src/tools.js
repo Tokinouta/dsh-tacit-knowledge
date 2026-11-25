@@ -1,6 +1,7 @@
 import { retrieveContextualKnowledge } from './retriever.js'
 import { evaluateTacitDecision } from './evaluator.js'
 import { runRegressionSuite } from './learner.js'
+import { runDream } from './dream.js'
 
 const TEXT_SUMMARY_OUTPUT = {
   schema: {
@@ -306,6 +307,7 @@ export function registerTacitTools(ctx, store) {
             'delete_item',
             'promote_to_regression',
             'run_regressions',
+            'dream',
           ],
           description: 'Management operation to execute.',
         },
@@ -322,6 +324,14 @@ export function registerTacitTools(ctx, store) {
           type: 'string',
           enum: ['stage1', 'stage2'],
           description: 'Regression runner mode ("stage1" deterministic 0-token or "stage2" full rubric).',
+        },
+        dry_run: {
+          type: 'boolean',
+          description: 'dream only: compute the consolidation plan without applying it (default true).',
+        },
+        force: {
+          type: 'boolean',
+          description: 'dream only: bypass cadence gating and the scan throttle.',
         },
       },
       required: ['action'],
@@ -407,6 +417,57 @@ export function registerTacitTools(ctx, store) {
         return {
           summary: lines.join('\n'),
           data: report,
+        }
+      }
+
+      if (args.action === 'dream') {
+        const dreamReport = runDream(store, {
+          workspaceDir,
+          dryRun: args.dry_run !== false,
+          force: args.force === true,
+        })
+        if (dreamReport.skipped) {
+          const need = dreamReport.stats?.needHours
+            ? ` (need ${dreamReport.stats.needHours}h / ${dreamReport.stats.needSessions} sessions; have ${Math.floor(
+                dreamReport.stats.hoursSince
+              )}h / ${dreamReport.stats.sessionsSeen} sessions)`
+            : ''
+          return {
+            summary: `Dream skipped: ${dreamReport.skipped}${need}. Call again with force=true to bypass.`,
+            data: dreamReport,
+          }
+        }
+        const lines = [
+          `### Dream Report (${dreamReport.dryRun ? 'DRY RUN — nothing applied' : 'APPLIED'}) — ${dreamReport.ranAt}`,
+          `- Items: ${dreamReport.stats.items.policies} policies, ${dreamReport.stats.items.lenses} lenses, ${dreamReport.stats.items.pending} pending candidates`,
+          `- Activity since last dream: ${dreamReport.stats.activity.injectionEvents} injections, ${dreamReport.stats.activity.distinctMatchedItems} distinct items matched`,
+          `- Drift (enabled, never injected, aged ≥ threshold): ${dreamReport.drift.length}${
+            dreamReport.drift.length ? `\n${dreamReport.drift.map((d) => `  - ${d.kind} \`${d.id}\` (${d.ageDays}d)`).join('\n')}` : ''
+          }`,
+          `- Near-duplicate candidate merges: ${dreamReport.merges.length}${
+            dreamReport.merges.length
+              ? `\n${dreamReport.merges.map((m) => `  - keep \`${m.keep}\`, drop \`${m.drop}\` (${m.reason})`).join('\n')}`
+              : ''
+          }`,
+          `- Stale pending candidates to prune: ${dreamReport.prunes.length}${
+            dreamReport.prunes.length ? `\n${dreamReport.prunes.map((p) => `  - \`${p.id}\` (${p.ageDays}d) -> ${p.destination}`).join('\n')}` : ''
+          }`,
+          `- Gated-tool overlaps (review surface): ${dreamReport.gatedToolOverlaps.length}`,
+        ]
+        if (dreamReport.regression?.stage1) {
+          const s1 = dreamReport.regression.stage1
+          lines.push(
+            `- Regression Stage 1: ${
+              s1.error ? `error: ${s1.error}` : `${(s1.total || 0) - (s1.failed || []).length}/${s1.total} passed${s1.failed?.length ? `, failed: ${s1.failed.join(', ')}` : ''}`
+            }`
+          )
+        }
+        if (dreamReport.changes.length) {
+          lines.push(`- Files touched: ${dreamReport.changes.join('; ')}`)
+        }
+        return {
+          summary: lines.join('\n'),
+          data: dreamReport,
         }
       }
 

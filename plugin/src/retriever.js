@@ -27,6 +27,74 @@ export function matchPathGlob(pathStr, globs = []) {
 }
 
 /**
+ * P1.2 — harvest @-mentioned paths from message text (the harness renders
+ * user references like `@plugin/src/learner.js` or `@"dir with spaces"`).
+ * Only path-shaped tokens are kept; resolution stays string-based because
+ * the multi-signal matcher works on path globs, not the filesystem.
+ */
+export function extractPathMentions(messages = []) {
+  const found = []
+  const seen = new Set()
+  for (const m of messages || []) {
+    if (!m) continue
+    const texts = []
+    if (typeof m.content === 'string') texts.push(m.content)
+    else if (Array.isArray(m.content)) {
+      for (const part of m.content) {
+        if (part?.type === 'text' && typeof part.text === 'string') texts.push(part.text)
+      }
+    }
+    for (const text of texts) {
+      // `@` must sit at a token boundary (start of string, after whitespace or
+      // an opening paren/bracket/quote) so emails like user@example.com don't
+      // leak their domain as a path mention.
+      const rx = /(?<![^\s>(\[])@(?:"([^"\n]+)"|([\w~./:-]+[\w./~-]*))/g
+      let match
+      while ((match = rx.exec(text)) !== null) {
+        const raw = (match[1] || match[2] || '').trim()
+        if (!raw || seen.has(raw)) continue
+        const looksLikePath = raw.includes('/') || raw.includes('.') || raw.startsWith('~')
+        if (!looksLikePath) continue
+        seen.add(raw)
+        found.push(raw)
+        if (found.length >= 8) return found
+      }
+    }
+  }
+  return found
+}
+
+/**
+ * P1.2 — harvest invoked skill names from machine-injected skill wrappers.
+ * (Retrieval may scan machine text; only the learner must avoid it.)
+ */
+export function extractSkillNames(messages = []) {
+  const found = []
+  const seen = new Set()
+  for (const m of messages || []) {
+    if (!m) continue
+    const texts = []
+    if (typeof m.content === 'string') texts.push(m.content)
+    else if (Array.isArray(m.content)) {
+      for (const part of m.content) {
+        if (part?.type === 'text' && typeof part.text === 'string') texts.push(part.text)
+      }
+    }
+    for (const text of texts) {
+      const rx = /<skill_content\s+name="([^"]+)"/g
+      let match
+      while ((match = rx.exec(text)) !== null) {
+        if (!seen.has(match[1])) {
+          seen.add(match[1])
+          found.push(match[1])
+        }
+      }
+    }
+  }
+  return found
+}
+
+/**
  * Tier 1: Always-on Tacit Constitution (compact global mandatory values & taboos).
  */
 export function formatAlwaysOnConstitution(store, workspaceDir = null) {
