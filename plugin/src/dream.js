@@ -54,7 +54,7 @@ export function saveDreamState(store, state) {
   fs.renameSync(tmp, file)
 }
 
-export function runDream(store, options = {}) {
+export async function runDream(store, options = {}) {
   const dryRun = options.dryRun !== false
   const force = options.force === true
   const now = options.now ? new Date(options.now) : new Date()
@@ -176,9 +176,10 @@ export function runDream(store, options = {}) {
     try {
       const suite = store.loadKnowledge(workspaceDir).regressions
       if (suite.length > 0) {
-        const results = runRegressionSuite(store, { mode: 'stage1', workspaceDir })
-        const failed = (results || []).filter((r) => !r.passed).map((r) => r.id)
-        report.regression = { stage1: { total: suite.length, failed } }
+        const suiteReport = await runRegressionSuite(store, { mode: 'stage1', workspaceDir })
+        const results = suiteReport?.results || []
+        const failed = results.filter((r) => !r.passed).map((r) => r.id)
+        report.regression = { stage1: { total: suiteReport?.total ?? results.length, failed } }
       }
     } catch (err) {
       report.regression = { stage1: { error: String(err?.message || err) } }

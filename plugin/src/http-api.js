@@ -303,7 +303,7 @@ export function registerTacitHttpApi(ctx, store) {
         }
         const body = await readJsonBody(req)
         try {
-          const report = runDream(store, {
+          const report = await runDream(store, {
             workspaceDir: body.workspaceDir || null,
             dryRun: body.dryRun !== false,
             force: body.force === true,

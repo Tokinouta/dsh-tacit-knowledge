@@ -421,7 +421,7 @@ export function registerTacitTools(ctx, store) {
       }
 
       if (args.action === 'dream') {
-        const dreamReport = runDream(store, {
+        const dreamReport = await runDream(store, {
           workspaceDir,
           dryRun: args.dry_run !== false,
           force: args.force === true,
