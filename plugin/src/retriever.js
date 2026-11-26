@@ -184,17 +184,25 @@ export function retrieveContextualKnowledge(store, signals = {}, options = {}) {
       }
     }
 
-    // 2. Tool match
+    // 2. Tool match — structured signals only (a prompt merely containing the
+    // word "write" is not a write-tool execution, so the text corpus must
+    // never fire a tool trigger).
     for (const t of item.triggers?.tools || []) {
-      if (activeTools.has(t) || (textCorpus && textCorpus.includes(String(t).toLowerCase()))) {
-        reasons.push(`tool:${t}`)
-        triggerScore += 4
+      if (!activeTools.has(t)) continue
+      // AND-gate: when the policy also declares path_globs, a tool match only
+      // counts when an active path corroborates it ("real C/C++ edits only"),
+      // so a write tool call outside the policy's file scope does not fire.
+      const toolGlobs = item.triggers?.path_globs || []
+      if (toolGlobs.length > 0 && !activePaths.some((p) => matchPathGlob(p, toolGlobs))) {
+        continue
       }
+      reasons.push(`tool:${t}`)
+      triggerScore += 4
     }
 
-    // 3. Skill match
+    // 3. Skill match — structured signals only (same rationale as tools).
     for (const s of item.triggers?.skills || []) {
-      if (activeSkills.has(s) || (textCorpus && textCorpus.includes(String(s).toLowerCase()))) {
+      if (activeSkills.has(s)) {
         reasons.push(`skill:${s}`)
         triggerScore += 4
       }
@@ -264,10 +272,23 @@ export function retrieveContextualKnowledge(store, signals = {}, options = {}) {
   const selected = []
   let usedTokens = 0
 
+  // A match is "structured" when it fired on runtime evidence (tool / skill /
+  // path signals) rather than a text hit (keyword / workspace / query).
+  const hasStructuredReason = (item) =>
+    (item._matchReasons || []).some(
+      (r) => r.startsWith('tool:') || r.startsWith('skill:') || r.startsWith('path:')
+    )
+
   for (const item of matched) {
     if (selected.length >= maxItems) break
-    if (dedupe && injectedSet.has(item.id) && item.strength !== 'mandatory') {
-      continue
+    // Session dedupe applies to every strength (fix: mandatory items no
+    // longer bypass it). A mandatory item re-injects only when fresh
+    // structured evidence matched this step; otherwise it follows the same
+    // once-per-session rule as everything else.
+    if (dedupe && injectedSet.has(item.id)) {
+      if (item.strength !== 'mandatory' || !hasStructuredReason(item)) {
+        continue
+      }
     }
     const formatted = formatSingleItemBlock(item)
     const tokens = estimateTokens(formatted)

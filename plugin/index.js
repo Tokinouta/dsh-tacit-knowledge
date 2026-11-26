@@ -55,6 +55,26 @@ function extractTextFromMessages(messages = []) {
   return chunks.join('\n')
 }
 
+// File-path-ish argument keys commonly used by editor/filesystem tools. Used
+// to corroborate `triggers.path_globs` for tool matches (AND-gate): a
+// write/edit tool call only matters to a scoped policy when its target path
+// actually matches the policy's globs.
+function extractToolArgPaths(exec) {
+  const args = exec?.args || exec?.input || exec?.parameters || null
+  if (!args || typeof args !== 'object') return []
+  const out = []
+  for (const key of ['file_path', 'path', 'notebook_path', 'directory', 'cwd', 'workdir']) {
+    const v = args[key]
+    if (typeof v === 'string' && v.trim()) out.push(v)
+  }
+  if (Array.isArray(args.paths)) {
+    for (const v of args.paths) {
+      if (typeof v === 'string' && v.trim()) out.push(v)
+    }
+  }
+  return out
+}
+
 export const name = 'dsh-tacit-knowledge'
 export const inject = ['tools', 'systemPrompt']
 
@@ -158,6 +178,10 @@ export function apply(ctx) {
     // P1.2 — per-turn tool-name set: tools already executed this turn feed
     // later steps' retrieval as structured signals (triggers.tools).
     const toolsByTurn = new Map()
+    // Per-turn set of file-path arguments seen in tool calls this turn; feeds
+    // triggers.path_globs so a tools match can be AND-gated on the actual
+    // edit target ("real C/C++ edits only").
+    const pathsByTurn = new Map()
     let currentTurn = null
     const MAX_TRACKED_TURNS = 60
 
@@ -171,12 +195,16 @@ export function apply(ctx) {
       while (toolsByTurn.size > MAX_TRACKED_TURNS) {
         toolsByTurn.delete(toolsByTurn.keys().next().value)
       }
+      while (pathsByTurn.size > MAX_TRACKED_TURNS) {
+        pathsByTurn.delete(pathsByTurn.keys().next().value)
+      }
     }
 
     const releaseTurnState = (turn) => {
       lastUserTextByTurn.delete(turn)
       turnsWithExplicitProposal.delete(turn)
       toolsByTurn.delete(turn)
+      pathsByTurn.delete(turn)
     }
 
     // 6a. Tier 2 Contextual Injection on `agent/pre-step`
@@ -204,21 +232,27 @@ export function apply(ctx) {
         }
         pruneTurnState()
 
-        if (!incomingText || incomingText.trim().length === 0) {
+        // P1.2 — structured signals: @-mentioned paths and invoked skills from
+        // the batch, plus tools (and their path arguments) already executed
+        // this turn. A step whose batch carries no text at all (pure
+        // tool-result batches) still runs retrieval when structured signals
+        // exist, so a path-scoped policy fires after a real
+        // C/C++ edit starts — never from the word "write" in a prompt (tool
+        // triggers are structured-signal-only in retriever.js, AND-gated on
+        // path_globs).
+        const turnTools = toolsByTurn.get(payload.turn) || new Set()
+        const turnPaths = pathsByTurn.get(payload.turn) || new Set()
+        const hasStructuredSignals = turnTools.size > 0 || turnPaths.size > 0
+        if ((!incomingText || incomingText.trim().length === 0) && !hasStructuredSignals) {
           return decision
         }
 
-        // P1.2 — structured signals: @-mentioned paths and invoked skills from
-        // the batch, plus tools already executed this turn. Text-only matching
-        // stays as the fallback; triggers.tools/path_globs now also fire from
-        // real runtime data instead of lucky substring hits.
-        const turnTools = toolsByTurn.get(payload.turn) || new Set()
         const retrieved = retrieveContextualKnowledge(
           store,
           {
             workspace: workspaceDir,
             prompt: incomingText,
-            paths: extractPathMentions(payload.messages || []),
+            paths: [...extractPathMentions(payload.messages || []), ...Array.from(turnPaths)],
             skills: extractSkillNames(payload.messages || []),
             tools: Array.from(turnTools),
           },
@@ -264,12 +298,19 @@ export function apply(ctx) {
       if (toolName === 'tacit_propose_candidate' && currentTurn != null) {
         turnsWithExplicitProposal.add(currentTurn)
       }
-      // P1.2 — record executed tools as structured retrieval signals for the
-      // remaining steps of this turn.
-      if (toolName && currentTurn != null) {
-        const set = toolsByTurn.get(currentTurn) || new Set()
-        set.add(toolName)
-        toolsByTurn.set(currentTurn, set)
+      // P1.2 — record executed tools (and their file-path arguments) as
+      // structured retrieval signals for the remaining steps of this turn.
+      if (currentTurn != null) {
+        if (toolName) {
+          const set = toolsByTurn.get(currentTurn) || new Set()
+          set.add(toolName)
+          toolsByTurn.set(currentTurn, set)
+        }
+        for (const p of extractToolArgPaths(exec)) {
+          const pset = pathsByTurn.get(currentTurn) || new Set()
+          pset.add(p)
+          pathsByTurn.set(currentTurn, pset)
+        }
       }
       const gateDecision = checkToolPreExecuteGate(store, exec, {
         sessionId: agent?.session?.id || 'global',
