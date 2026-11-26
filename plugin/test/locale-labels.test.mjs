@@ -27,6 +27,12 @@ globalThis.window = {
     },
   },
 }
+// apply() mounts the scoped `--tacit-*` theme tokens by appending a <style> tag,
+// so the bare Node environment needs just those DOM bits.
+globalThis.document = {
+  head: { appendChild() {} },
+  createElement: () => ({ dataset: {}, textContent: '', remove() {} }),
+}
 await import('../client.js')
 assert.ok(registration, 'client.js should register a module')
 assert.equal(registration.id, '@local/dsh-tacit-knowledge')

@@ -154,10 +154,17 @@ export function registerTacitHttpApi(ctx, store) {
           sendJson(res, 400, { error: 'folder and id are required' })
           return
         }
-        const deleted = store.deleteItem(body.folder, body.id, {
-          workspaceDir: body.workspaceDir || null,
-        })
-        sendJson(res, 200, { ok: true, deleted })
+        // The store validates the folder whitelist and the id shape (ids are
+        // file basenames); surface those as 400 rather than a proxy 500.
+        try {
+          const deleted = store.deleteItem(body.folder, body.id, {
+            workspaceDir: body.workspaceDir || null,
+          })
+          sendJson(res, 200, { ok: true, deleted })
+        } catch (err) {
+          const badRequest = err?.code === 'invalid_folder' || err?.code === 'invalid_id'
+          sendJson(res, badRequest ? 400 : 500, { error: err.message || String(err) })
+        }
       },
       'dsh-tacit-knowledge:api-item-delete'
     )

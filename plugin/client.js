@@ -676,6 +676,10 @@ body[data-ds-dark-theme] .tacit-scope {
       const [regReport, setRegReport] = useState(null)
       const [regRunning, setRegRunning] = useState(false)
 
+      // Destructive delete state: { folder, id, title } awaiting confirmation
+      const [deleteTarget, setDeleteTarget] = useState(null)
+      const [deleteBusy, setDeleteBusy] = useState(false)
+
       // Interview Helper modal state
       const [showInterviewModal, setShowInterviewModal] = useState(false)
 
@@ -807,6 +811,47 @@ body[data-ds-dark-theme] .tacit-scope {
           showBanner(err.message, 'error')
         }
       }
+
+      // Ask for confirmation before any destructive write. The actual delete is
+      // performed by handleConfirmDelete once the user accepts the dialog.
+      const requestDelete = useCallback((folder, id, title) => {
+        if (!folder || !id) return
+        setDeleteTarget({ folder, id, title: title || id })
+      }, [])
+
+      const handleConfirmDelete = async () => {
+        if (!deleteTarget || deleteBusy) return
+        const { folder, id, title } = deleteTarget
+        setDeleteBusy(true)
+        try {
+          const res = await apiFetch('/api/tacit/item/delete', {
+            method: 'POST',
+            body: JSON.stringify({ folder, id }),
+          })
+          if (!res.deleted) {
+            showBanner(`Nothing deleted — "${id}" was not found in ${folder}/.`, 'error')
+          } else {
+            showBanner(`Deleted "${title}" from ${folder}/.`, 'success')
+            if (selectedItem && selectedItem.id === id) setSelectedItem(null)
+          }
+          setDeleteTarget(null)
+          await loadOverview()
+        } catch (err) {
+          showBanner(`Delete failed: ${err.message}`, 'error')
+        } finally {
+          setDeleteBusy(false)
+        }
+      }
+
+      // Esc dismisses the confirmation dialog, matching the rest of the studio.
+      useEffect(() => {
+        if (!deleteTarget) return undefined
+        const onKeyDown = (event) => {
+          if (event.key === 'Escape' && !deleteBusy) setDeleteTarget(null)
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+      }, [deleteTarget, deleteBusy])
 
       const handleSaveEditedJson = async () => {
         try {
@@ -1068,6 +1113,112 @@ body[data-ds-dark-theme] .tacit-scope {
             )
           ),
 
+        // Destructive-action confirmation dialog. Fixed-position so it escapes
+        // the tab body's scroll container and always covers the studio panel.
+        deleteTarget &&
+          h(
+            'div',
+            {
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-label': 'Confirm delete',
+              onClick: () => {
+                if (!deleteBusy) setDeleteTarget(null)
+              },
+              style: {
+                position: 'fixed',
+                inset: 0,
+                zIndex: 1300,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '24px',
+                background: 'rgba(0, 0, 0, 0.45)',
+              },
+            },
+            h(
+              'div',
+              {
+                onClick: (event) => event.stopPropagation(),
+                style: {
+                  width: '460px',
+                  maxWidth: '100%',
+                  padding: '20px 22px',
+                  borderRadius: '12px',
+                  border: '1px solid color-mix(in srgb, var(--tacit-red) 40%, transparent)',
+                  background: 'var(--dsw-alias-bg-layer-1)',
+                  boxShadow: '0 18px 48px rgba(0, 0, 0, 0.4)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                },
+              },
+              h(
+                'div',
+                { style: { fontSize: '15px', fontWeight: 700 } },
+                `Delete ${deleteTarget.folder === 'regressions' ? 'regression case' : 'knowledge entry'}?`
+              ),
+              h(
+                'div',
+                { style: { fontSize: '13px', lineHeight: 1.55 } },
+                h('div', { style: { fontWeight: 600 } }, deleteTarget.title),
+                h(
+                  'div',
+                  { style: { marginTop: '6px', color: 'var(--dsw-alias-label-secondary)' } },
+                  'Removes ',
+                  h(
+                    'code',
+                    { style: { fontFamily: 'var(--ds-font-family-code, ui-monospace, monospace)' } },
+                    `${deleteTarget.folder}/${deleteTarget.id}.yaml`
+                  ),
+                  ' from the active repository. This cannot be undone.'
+                )
+              ),
+              h(
+                'div',
+                { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '2px' } },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: () => setDeleteTarget(null),
+                    disabled: deleteBusy,
+                    style: {
+                      padding: '7px 14px',
+                      borderRadius: '7px',
+                      border: '1px solid var(--dsw-alias-border-l2)',
+                      background: 'transparent',
+                      color: 'inherit',
+                      fontSize: '12.5px',
+                      cursor: deleteBusy ? 'default' : 'pointer',
+                    },
+                  },
+                  'Cancel'
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: handleConfirmDelete,
+                    disabled: deleteBusy,
+                    style: {
+                      padding: '7px 14px',
+                      borderRadius: '7px',
+                      border: 'none',
+                      background: 'var(--tacit-red-solid)',
+                      color: 'var(--dsw-alias-label-on-color)',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      cursor: deleteBusy ? 'default' : 'pointer',
+                      opacity: deleteBusy ? 0.7 : 1,
+                    },
+                  },
+                  deleteBusy ? 'Deleting...' : 'Delete'
+                )
+              )
+            )
+          ),
+
         // 4-Tab Navigation Strip
         h(
           'div',
@@ -1245,6 +1396,7 @@ body[data-ds-dark-theme] .tacit-scope {
                   { style: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' } },
                   filteredItems.map((item) => {
                     const isSelected = selectedItem?.id === item.id
+                    const folder = item.kind === 'perceptual_lens' ? 'lenses' : 'policies'
                     return h(
                       'div',
                       {
@@ -1271,13 +1423,35 @@ body[data-ds-dark-theme] .tacit-scope {
                           style: {
                             display: 'flex',
                             alignItems: 'center',
-                            justifyContent: 'space-between',
                             gap: '6px',
                             marginBottom: '5px',
                           },
                         },
                         h(LayerBadge, { layer: item.layer, kind: item.kind }),
-                        h(StrengthBadge, { strength: item.strength })
+                        h(StrengthBadge, { strength: item.strength }),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            title: `Delete ${item.id}`,
+                            'aria-label': `Delete ${item.id}`,
+                            onClick: (event) => {
+                              event.stopPropagation()
+                              requestDelete(folder, item.id, item.title)
+                            },
+                            style: {
+                              marginLeft: 'auto',
+                              padding: '2px 6px',
+                              borderRadius: '5px',
+                              border: '1px solid transparent',
+                              background: 'transparent',
+                              color: 'var(--dsw-alias-label-tertiary)',
+                              fontSize: '10.5px',
+                              cursor: 'pointer',
+                            },
+                          },
+                          'Delete'
+                        )
                       ),
                       h(
                         'div',
@@ -1398,6 +1572,29 @@ body[data-ds-dark-theme] .tacit-scope {
                               },
                             },
                             editMode ? 'Cancel Edit' : 'Edit Schema'
+                          ),
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              onClick: () =>
+                                requestDelete(
+                                  selectedItem.kind === 'perceptual_lens' ? 'lenses' : 'policies',
+                                  selectedItem.id,
+                                  selectedItem.title
+                                ),
+                              style: {
+                                padding: '6px 11px',
+                                borderRadius: '6px',
+                                border: '1px solid color-mix(in srgb, var(--tacit-red) 38%, transparent)',
+                                background: 'color-mix(in srgb, var(--tacit-red) 12%, transparent)',
+                                color: 'var(--tacit-red)',
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              },
+                            },
+                            'Delete'
                           )
                         )
                       ),
@@ -2126,11 +2323,34 @@ body[data-ds-dark-theme] .tacit-scope {
                         )
                       ),
                       h(
-                        'span',
-                        { style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)' } },
-                        `Expected verdict: ${(reg.expected_evaluation?.verdict || 'allow').toUpperCase()} · Must retrieve: ${(
-                          reg.expected_retrieval?.must_include || []
-                        ).join(', ')}`
+                        'div',
+                        { style: { display: 'flex', alignItems: 'center', gap: '10px', flexShrink: 0 } },
+                        h(
+                          'span',
+                          { style: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)' } },
+                          `Expected verdict: ${(reg.expected_evaluation?.verdict || 'allow').toUpperCase()} · Must retrieve: ${(
+                            reg.expected_retrieval?.must_include || []
+                          ).join(', ')}`
+                        ),
+                        h(
+                          'button',
+                          {
+                            type: 'button',
+                            title: `Delete ${reg.id}`,
+                            'aria-label': `Delete ${reg.id}`,
+                            onClick: () => requestDelete('regressions', reg.id, reg.title),
+                            style: {
+                              padding: '3px 8px',
+                              borderRadius: '6px',
+                              border: '1px solid color-mix(in srgb, var(--tacit-red) 34%, transparent)',
+                              background: 'transparent',
+                              color: 'var(--tacit-red)',
+                              fontSize: '11px',
+                              cursor: 'pointer',
+                            },
+                          },
+                          'Delete'
+                        )
                       )
                     ),
                     h(

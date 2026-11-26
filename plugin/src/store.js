@@ -79,6 +79,14 @@ export const yaml = resolveDshModule('js-yaml', { required: true })
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 export const DEFAULT_SEED_DIR = path.resolve(__dirname, '..', 'seeds')
 
+// Folders under a tacit root that hold one YAML file per item. Mutating
+// operations validate against this list so a request can never address a path
+// outside the repository.
+export const ITEM_FOLDERS = ['policies', 'lenses', 'candidates', 'regressions']
+
+// Item ids are file basenames (saveItem enforces the same shape via slugifyId).
+export const SAFE_ITEM_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
+
 export const STRENGTH_RANK = {
   mandatory: 4,
   strong: 3,
@@ -494,13 +502,24 @@ export class TacitKnowledgeStore {
   }
 
   deleteItem(folder, id, options = {}) {
+    if (!ITEM_FOLDERS.includes(folder)) {
+      throw Object.assign(new Error(`invalid_folder: "${folder}" is not a deletable folder`), {
+        code: 'invalid_folder',
+      })
+    }
+    const itemId = String(id ?? '')
+    if (!SAFE_ITEM_ID_PATTERN.test(itemId)) {
+      throw Object.assign(new Error(`invalid_id: "${itemId}" is not a safe item id`), {
+        code: 'invalid_id',
+      })
+    }
     const roots = [this.activeGlobalRoot]
     const wsRoot = this.getWorkspaceRoot(options.workspaceDir)
     if (wsRoot) roots.push(wsRoot)
     let deleted = false
     for (const rootDir of roots) {
       for (const ext of ['.yaml', '.yml']) {
-        const p = path.join(rootDir, folder, `${id}${ext}`)
+        const p = path.join(rootDir, folder, `${itemId}${ext}`)
         if (fs.existsSync(p)) {
           fs.unlinkSync(p)
           this.rebuildIndex(rootDir)
