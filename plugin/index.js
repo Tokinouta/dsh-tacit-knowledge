@@ -75,6 +75,26 @@ function extractToolArgPaths(exec) {
   return out
 }
 
+/**
+ * Harvest the command text a tool call is about to run. This is the structured
+ * signal that separates "ran a shell command" from "ran smaps_rollup on the
+ * device", so `triggers.command_regex` has real evidence to match.
+ */
+function extractToolCommandText(exec) {
+  const args = exec?.args || exec?.input || exec?.parameters || null
+  if (!args || typeof args !== 'object') return []
+  const out = []
+  for (const key of ['command', 'cmd', 'script']) {
+    const v = args[key]
+    if (typeof v === 'string' && v.trim()) out.push(v.slice(0, 2000))
+  }
+  if (Array.isArray(args.argv)) {
+    const joined = args.argv.filter((v) => typeof v === 'string').join(' ')
+    if (joined.trim()) out.push(joined.slice(0, 2000))
+  }
+  return out.slice(0, 4)
+}
+
 export const name = 'dsh-tacit-knowledge'
 export const inject = ['tools', 'systemPrompt']
 
@@ -114,9 +134,9 @@ export function apply(ctx) {
     commandCtx.commands.register({
       name: 'tacit-interview',
       description:
-        'Start a contrastive tacit knowledge elicitation interview (`contrast`, `lens <domain>`, `boundary <policy-id>`, or `status`).',
+        'Start a contrastive tacit knowledge elicitation interview (`contrast`, `boundary <policy-id>`, or `status`).',
       input: {
-        hint: '[contrast | lens <domain> | boundary <policy-id> | status]',
+        hint: '[contrast | boundary <policy-id> | status]',
         attachments: true,
       },
       handler: ({ agent, rawInput }) => {
@@ -125,7 +145,6 @@ export function apply(ctx) {
           `[TACIT KNOWLEDGE INTERVIEW REQUEST: "${sub}"]`,
           'Load the `tacit-elicitation` skill if needed and conduct a focused contrastive tacit knowledge interview with the user:',
           '- If mode is `contrast` (or general): ask the user for two similar cases/patches/traces where their engineering judgment differed (or present a concrete contrast from the current workspace/repository), probe why one is acceptable and the other is unacceptable, test the boundary with a counterexample, and stage the resulting `DecisionPolicy` via `tacit_propose_candidate`.',
-          '- If mode starts with `lens`: elicit a Level 3 `PerceptualLens` (`attention_cues`, `implausible_stories`, `hypothesis_sequence`) for that diagnostic domain and stage it via `tacit_propose_candidate`.',
           '- If mode starts with `boundary`: retrieve the named policy via `tacit_retrieve`, probe its `ambiguity.intentionally_undefined` and `exceptions` with a borderline case, and update/propose refinements.',
           '- If mode is `status`: call `tacit_manage` with `action: "status"` and summarize the repository and pending Inbox candidates.',
         ].join('\n')
@@ -147,7 +166,7 @@ export function apply(ctx) {
           id: 'tacit-interviewer',
           name: 'Tacit Interviewer',
           description:
-            'Dedicated contrastive interviewer for extracting Level 2 Decision Policies (Layers 1–5) and Level 3 Perceptual Lenses into the Tacit Knowledge Repository.',
+            'Dedicated contrastive interviewer for extracting Decision Policies (Layers 1–5) into the Tacit Knowledge Repository.',
           order: 25,
           plugins: [
             {
@@ -155,7 +174,7 @@ export function apply(ctx) {
               name: '@deepseek-ai/dsh-persona',
               config: {
                 prefix: [
-                  'You are the Tacit Knowledge Interviewer. Your mission is to extract the user\'s unwritten engineering intuition, heuristics, taboos, social conventions, and diagnostic perceptual lenses.',
+                  'You are the Tacit Knowledge Interviewer. Your mission is to extract the user\'s unwritten engineering intuition, heuristics, taboos, and social conventions.',
                   'Use contrastive elicitation: compare concrete Case A vs Case B, ask what subtle signal or risk separates them, probe exceptions and intentional ambiguity (Layer 5), and stage structured YAML candidates via `tacit_propose_candidate`.',
                 ].join('\n\n'),
               },
@@ -182,6 +201,9 @@ export function apply(ctx) {
     // triggers.path_globs so a tools match can be AND-gated on the actual
     // edit target ("real C/C++ edits only").
     const pathsByTurn = new Map()
+    // Per-turn set of command strings seen in tool calls this turn; feeds
+    // triggers.command_regex so activation keys on what actually ran.
+    const commandsByTurn = new Map()
     let currentTurn = null
     const MAX_TRACKED_TURNS = 60
 
@@ -195,17 +217,21 @@ export function apply(ctx) {
       while (toolsByTurn.size > MAX_TRACKED_TURNS) {
         toolsByTurn.delete(toolsByTurn.keys().next().value)
       }
-      while (pathsByTurn.size > MAX_TRACKED_TURNS) {
-        pathsByTurn.delete(pathsByTurn.keys().next().value)
-      }
+    while (pathsByTurn.size > MAX_TRACKED_TURNS) {
+      pathsByTurn.delete(pathsByTurn.keys().next().value)
     }
+    while (commandsByTurn.size > MAX_TRACKED_TURNS) {
+      commandsByTurn.delete(commandsByTurn.keys().next().value)
+    }
+  }
 
     const releaseTurnState = (turn) => {
       lastUserTextByTurn.delete(turn)
       turnsWithExplicitProposal.delete(turn)
-      toolsByTurn.delete(turn)
-      pathsByTurn.delete(turn)
-    }
+    toolsByTurn.delete(turn)
+    pathsByTurn.delete(turn)
+    commandsByTurn.delete(turn)
+  }
 
     // 6a. Tier 2 Contextual Injection on `agent/pre-step`
     agent.ctx.on(
@@ -242,7 +268,9 @@ export function apply(ctx) {
         // path_globs).
         const turnTools = toolsByTurn.get(payload.turn) || new Set()
         const turnPaths = pathsByTurn.get(payload.turn) || new Set()
-        const hasStructuredSignals = turnTools.size > 0 || turnPaths.size > 0
+        const turnCommands = commandsByTurn.get(payload.turn) || new Set()
+        const hasStructuredSignals =
+          turnTools.size > 0 || turnPaths.size > 0 || turnCommands.size > 0
         if ((!incomingText || incomingText.trim().length === 0) && !hasStructuredSignals) {
           return decision
         }
@@ -255,6 +283,7 @@ export function apply(ctx) {
             paths: [...extractPathMentions(payload.messages || []), ...Array.from(turnPaths)],
             skills: extractSkillNames(payload.messages || []),
             tools: Array.from(turnTools),
+            commands: Array.from(turnCommands),
           },
           {
             workspaceDir,
@@ -311,6 +340,11 @@ export function apply(ctx) {
           pset.add(p)
           pathsByTurn.set(currentTurn, pset)
         }
+        for (const c of extractToolCommandText(exec)) {
+          const cset = commandsByTurn.get(currentTurn) || new Set()
+          cset.add(c)
+          commandsByTurn.set(currentTurn, cset)
+        }
       }
       const gateDecision = checkToolPreExecuteGate(store, exec, {
         sessionId: agent?.session?.id || 'global',
@@ -362,7 +396,10 @@ export function apply(ctx) {
 
   // Also register root-level `tools/pre-execute` fallback in case tool dispatch happens on root ctx
   ctx.on('tools/pre-execute', async (exec, next) => {
-    const gateDecision = checkToolPreExecuteGate(store, exec)
+    const gateDecision = checkToolPreExecuteGate(store, exec, {
+      sessionId: exec?.agent?.session?.id || exec?.sessionId || 'global',
+      workspaceDir: exec?.agent?.session?.header?.cwd || exec?.workspaceDir || null,
+    })
     if (gateDecision.kind !== 'allow') {
       return gateDecision
     }

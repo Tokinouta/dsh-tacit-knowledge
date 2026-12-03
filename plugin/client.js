@@ -5,7 +5,7 @@
  * 1. Left Rail Navigation (`sidebar.panellist` + `main:tacit-studio`):
  *    Full-width Tacit Knowledge Studio with 5 tabs:
  *      - Tab 1: Candidate Inbox (Approve / Edit / Reject live candidates)
- *      - Tab 2: 5-Layer Knowledge Explorer & Editor (DecisionPolicies L1-L5 + PerceptualLenses + 1-click Promote to Regression)
+ *      - Tab 2: 5-Layer Knowledge Explorer & Editor (DecisionPolicies L1-L5 + 1-click Promote to Regression)
  *      - Tab 3: Active Turn Inspector & Policy Simulator (live turn injections, gate traces, and interactive simulator)
  *      - Tab 4: Preference Regression Suite Runner (Stage 1 instant 0-token & Stage 2 full rubric evaluation)
  *      - Tab 5: Guide & Tutorials (bundled README / user guide / hands-on tutorials, rendered in-panel)
@@ -136,26 +136,7 @@ body[data-ds-dark-theme] .tacit-scope {
       )
     }
 
-    function LayerBadge({ layer, kind }) {
-      if (kind === 'perceptual_lens') {
-        return h(
-          'span',
-          {
-            style: {
-              display: 'inline-flex',
-              alignItems: 'center',
-              padding: '2px 8px',
-              borderRadius: '6px',
-              fontSize: '11px',
-              fontWeight: 600,
-              color: 'var(--tacit-teal-solid)',
-              background: 'color-mix(in srgb, var(--tacit-teal) 14%, transparent)',
-              border: '1px solid color-mix(in srgb, var(--tacit-teal) 35%, transparent)',
-            },
-          },
-          'Level 3 · Perceptual Lens'
-        )
-      }
+    function LayerBadge({ layer }) {
       const meta = LAYER_META[layer] || LAYER_META[2]
       return h(
         'span',
@@ -177,7 +158,7 @@ body[data-ds-dark-theme] .tacit-scope {
 
     // Compact Header Pill in active conversation header (`conversation.session.header.utilities`)
     function TacitHeaderPill({ sessionId, layout }) {
-      const [counts, setCounts] = useState({ policies: 0, lenses: 0, candidates: 0 })
+      const [counts, setCounts] = useState({ policies: 0, candidates: 0 })
       const [recentInjections, setRecentInjections] = useState(0)
 
       const refresh = useCallback(async () => {
@@ -199,7 +180,7 @@ body[data-ds-dark-theme] .tacit-scope {
         return () => clearInterval(timer)
       }, [refresh])
 
-      const totalActive = (counts.policies || 0) + (counts.lenses || 0)
+      const totalActive = counts.policies || 0
       const pending = counts.candidates || 0
 
       return h(
@@ -212,7 +193,7 @@ body[data-ds-dark-theme] .tacit-scope {
               layout.selectPanel('tacit-studio')
             }
           },
-          title: `Tacit Knowledge Studio — ${counts.policies} Policies, ${counts.lenses} Perceptual Lenses, ${pending} Pending Candidates`,
+          title: `Tacit Knowledge Studio — ${counts.policies} Decision Policies, ${pending} Pending Candidates`,
           style: {
             display: 'inline-flex',
             alignItems: 'center',
@@ -656,7 +637,6 @@ body[data-ds-dark-theme] .tacit-scope {
       const [notice, setNotice] = useState(null)
 
       // Explorer state
-      const [filterKind, setFilterKind] = useState('all') // 'all' | 'decision_policy' | 'perceptual_lens'
       const [filterLayer, setFilterLayer] = useState('all') // 'all' | '1' | '2' | '3' | '4' | '5'
       const [searchQuery, setSearchQuery] = useState('')
       const [selectedItem, setSelectedItem] = useState(null)
@@ -679,6 +659,10 @@ body[data-ds-dark-theme] .tacit-scope {
       // Destructive delete state: { folder, id, title } awaiting confirmation
       const [deleteTarget, setDeleteTarget] = useState(null)
       const [deleteBusy, setDeleteBusy] = useState(false)
+
+      // Graduate-to-Skill modal state: { id, title, skillName, isPolicy } awaiting confirmation
+      const [graduateTarget, setGraduateTarget] = useState(null)
+      const [graduateBusy, setGraduateBusy] = useState(false)
 
       // Interview Helper modal state
       const [showInterviewModal, setShowInterviewModal] = useState(false)
@@ -752,17 +736,12 @@ body[data-ds-dark-theme] .tacit-scope {
 
       const allItems = useMemo(() => {
         if (!overview) return []
-        const policies = (overview.policies || []).map((p) => ({ ...p, kind: 'decision_policy' }))
-        const lenses = (overview.lenses || []).map((l) => ({ ...l, kind: 'perceptual_lens' }))
-        return [...policies, ...lenses]
+        return (overview.policies || []).map((p) => ({ ...p, kind: 'decision_policy' }))
       }, [overview])
 
       const filteredItems = useMemo(() => {
         return allItems.filter((item) => {
-          if (filterKind !== 'all' && item.kind !== filterKind) return false
-          if (filterLayer !== 'all') {
-            if (item.kind !== 'decision_policy' || String(item.layer) !== filterLayer) return false
-          }
+          if (filterLayer !== 'all' && String(item.layer) !== filterLayer) return false
           if (searchQuery.trim()) {
             const q = searchQuery.toLowerCase()
             const hay = `${item.id} ${item.title} ${item.domain} ${item.intent || ''} ${(
@@ -772,7 +751,7 @@ body[data-ds-dark-theme] .tacit-scope {
           }
           return true
         })
-      }, [allItems, filterKind, filterLayer, searchQuery])
+      }, [allItems, filterLayer, searchQuery])
 
       useEffect(() => {
         if (!selectedItem && filteredItems.length > 0) {
@@ -780,21 +759,59 @@ body[data-ds-dark-theme] .tacit-scope {
         }
       }, [filteredItems, selectedItem])
 
-      const handleCandidateDecision = async (id, action) => {
+      const handleCandidateDecision = async (id, action, extra = {}) => {
         try {
-          await apiFetch('/api/tacit/candidate/decide', {
+          const res = await apiFetch('/api/tacit/candidate/decide', {
             method: 'POST',
-            body: JSON.stringify({ id, action }),
+            body: JSON.stringify({ id, action, ...extra }),
           })
           showBanner(
             action === 'approve'
               ? `Approved candidate "${id}" into active repository.`
-              : `Rejected candidate "${id}".`,
+              : action === 'graduate_to_skill'
+                ? `Graduated "${id}" to skill "${res.skillName}" (${res.writtenTo || res.skillFile}).`
+                : `Rejected candidate "${id}".`,
             'success'
           )
           await loadOverview()
         } catch (err) {
           showBanner(err.message, 'error')
+        }
+      }
+
+      const handleGraduateToSkill = (item, isPolicy = false) => {
+        if (!item?.id) return
+        const defaultSkill = item?.draft_payload?.triggers?.skills?.[0] || item?.triggers?.skills?.[0] || item?.domain || ''
+        setGraduateTarget({
+          id: item.id,
+          title: item.title || item.id,
+          skillName: defaultSkill,
+          isPolicy: Boolean(isPolicy),
+        })
+      }
+
+      const handleConfirmGraduate = async () => {
+        if (!graduateTarget || graduateBusy) return
+        const trimmedSkill = String(graduateTarget.skillName || '').trim()
+        if (!trimmedSkill) return
+        setGraduateBusy(true)
+        try {
+          if (graduateTarget.isPolicy) {
+            const res = await apiFetch('/api/tacit/item/graduate', {
+              method: 'POST',
+              body: JSON.stringify({ id: graduateTarget.id, skillName: trimmedSkill }),
+            })
+            showBanner(`Graduated "${graduateTarget.id}" to skill "${res.skillName}" (${res.writtenTo || res.skillFile}).`, 'success')
+            if (selectedItem && selectedItem.id === graduateTarget.id) setSelectedItem(null)
+            await loadOverview()
+          } else {
+            await handleCandidateDecision(graduateTarget.id, 'graduate_to_skill', { skillName: trimmedSkill })
+          }
+          setGraduateTarget(null)
+        } catch (err) {
+          showBanner(`Graduate failed: ${err.message}`, 'error')
+        } finally {
+          setGraduateBusy(false)
         }
       }
 
@@ -856,7 +873,7 @@ body[data-ds-dark-theme] .tacit-scope {
       const handleSaveEditedJson = async () => {
         try {
           const parsed = JSON.parse(editDraft)
-          const folder = parsed.kind === 'perceptual_lens' ? 'lenses' : 'policies'
+          const folder = 'policies'
           const res = await apiFetch('/api/tacit/item/save', {
             method: 'POST',
             body: JSON.stringify({ folder, item: parsed }),
@@ -921,7 +938,7 @@ body[data-ds-dark-theme] .tacit-scope {
         )
       }
 
-      const counts = overview?.counts || { policies: 0, lenses: 0, candidates: 0, regressions: 0 }
+      const counts = overview?.counts || { policies: 0, candidates: 0, regressions: 0 }
 
       return h(
         'div',
@@ -997,7 +1014,7 @@ body[data-ds-dark-theme] .tacit-scope {
               h(
                 'div',
                 { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)', marginTop: '2px' } },
-                '5-Layer Decision Policies · Level 3 Perceptual Lenses · Conflict Resolution Gate · Preference Regressions'
+                '5-Layer Decision Policies · Conflict Resolution Gate · Preference Regressions'
               )
             )
           ),
@@ -1086,9 +1103,7 @@ body[data-ds-dark-theme] .tacit-scope {
               h('strong', null, 'Contrastive Elicitation Modes: '),
               'Run ',
               h('code', null, '/tacit-interview contrast'),
-              ' (compare Case A vs Case B), ',
-              h('code', null, '/tacit-interview lens <domain>'),
-              ' (extract diagnostic attention cues & implausible stories), or ',
+              ' (compare Case A vs Case B) or ',
               h('code', null, '/tacit-interview boundary <policy-id>'),
               ' (probe intentional ambiguity in Layer 5), or select the ',
               h('strong', null, 'Tacit Interviewer'),
@@ -1219,6 +1234,118 @@ body[data-ds-dark-theme] .tacit-scope {
             )
           ),
 
+        // Graduate-to-Skill modal dialog
+        graduateTarget &&
+          h(
+            'div',
+            {
+              role: 'dialog',
+              'aria-modal': 'true',
+              'aria-label': 'Graduate to Skill',
+              onClick: () => {
+                if (!graduateBusy) setGraduateTarget(null)
+              },
+              style: {
+                position: 'fixed',
+                inset: 0,
+                zIndex: 1300,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                padding: '24px',
+                background: 'rgba(0, 0, 0, 0.45)',
+              },
+            },
+            h(
+              'div',
+              {
+                onClick: (event) => event.stopPropagation(),
+                style: {
+                  width: '460px',
+                  maxWidth: '100%',
+                  padding: '20px 22px',
+                  borderRadius: '12px',
+                  border: '1px solid color-mix(in srgb, var(--tacit-teal) 40%, transparent)',
+                  background: 'var(--dsw-alias-bg-layer-1)',
+                  boxShadow: '0 18px 48px rgba(0, 0, 0, 0.4)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '12px',
+                },
+              },
+              h('div', { style: { fontSize: '15px', fontWeight: 700 } }, 'Graduate to Skill'),
+              h(
+                'div',
+                { style: { fontSize: '13px', lineHeight: 1.55 } },
+                h('div', { style: { fontWeight: 600 } }, graduateTarget.title),
+                h(
+                  'div',
+                  { style: { marginTop: '6px', color: 'var(--dsw-alias-label-secondary)' } },
+                  'Appends a formatted Markdown section into ',
+                  h('code', null, '~/.dsh/skills/<skill-name>/SKILL.md'),
+                  ' and removes the entry from the Tacit store.'
+                )
+              ),
+              h('input', {
+                type: 'text',
+                value: graduateTarget.skillName,
+                onChange: (e) => setGraduateTarget({ ...graduateTarget, skillName: e.target.value }),
+                placeholder: 'Target skill directory name (e.g., code-review)',
+                style: {
+                  width: '100%',
+                  padding: '8px 11px',
+                  borderRadius: '7px',
+                  border: '1px solid var(--dsw-alias-border-l2)',
+                  background: 'var(--dsw-alias-bg-layer-2)',
+                  color: 'inherit',
+                  fontSize: '12.5px',
+                },
+              }),
+              h(
+                'div',
+                { style: { display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '2px' } },
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: () => setGraduateTarget(null),
+                    disabled: graduateBusy,
+                    style: {
+                      padding: '7px 14px',
+                      borderRadius: '7px',
+                      border: '1px solid var(--dsw-alias-border-l2)',
+                      background: 'transparent',
+                      color: 'inherit',
+                      fontSize: '12.5px',
+                      cursor: graduateBusy ? 'default' : 'pointer',
+                    },
+                  },
+                  'Cancel'
+                ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    onClick: handleConfirmGraduate,
+                    disabled: graduateBusy || !String(graduateTarget.skillName || '').trim(),
+                    style: {
+                      padding: '7px 14px',
+                      borderRadius: '7px',
+                      border: '1px solid color-mix(in srgb, var(--tacit-teal) 45%, transparent)',
+                      background: 'color-mix(in srgb, var(--tacit-teal) 18%, transparent)',
+                      color: 'var(--tacit-teal)',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      cursor: graduateBusy ? 'default' : 'pointer',
+                      opacity: graduateBusy ? 0.7 : 1,
+                    },
+                  },
+                  graduateBusy ? 'Graduating...' : 'Graduate to Skill'
+                )
+              )
+            )
+          ),
+
         // 4-Tab Navigation Strip
         h(
           'div',
@@ -1234,7 +1361,7 @@ body[data-ds-dark-theme] .tacit-scope {
           [
             {
               id: 'explorer',
-              label: `5-Layer Explorer (${counts.policies + counts.lenses})`,
+              label: `5-Layer Explorer (${counts.policies})`,
             },
             {
               id: 'inbox',
@@ -1339,35 +1466,6 @@ body[data-ds-dark-theme] .tacit-scope {
                   },
                 }),
                 h(
-                  'div',
-                  { style: { display: 'flex', gap: '6px', flexWrap: 'wrap' } },
-                  [
-                    { k: 'all', label: 'All' },
-                    { k: 'decision_policy', label: `Policies (${counts.policies})` },
-                    { k: 'perceptual_lens', label: `Lenses (${counts.lenses})` },
-                  ].map((btn) =>
-                    h(
-                      'button',
-                      {
-                        key: btn.k,
-                        type: 'button',
-                        onClick: () => setFilterKind(btn.k),
-                        style: {
-                          padding: '4px 9px',
-                          borderRadius: '6px',
-                          fontSize: '11.5px',
-                          border: '1px solid var(--dsw-alias-border-l2)',
-                          background: filterKind === btn.k ? 'color-mix(in srgb, var(--tacit-accent) 16%, transparent)' : 'transparent',
-                          color: filterKind === btn.k ? 'var(--tacit-accent-strong)' : 'inherit',
-                          cursor: 'pointer',
-                        },
-                      },
-                      btn.label
-                    )
-                  )
-                ),
-                filterKind !== 'perceptual_lens' &&
-                  h(
                     'div',
                     { style: { display: 'flex', gap: '4px', flexWrap: 'wrap' } },
                     ['all', '1', '2', '3', '4', '5'].map((l) =>
@@ -1396,7 +1494,7 @@ body[data-ds-dark-theme] .tacit-scope {
                   { style: { display: 'flex', flexDirection: 'column', gap: '8px', marginTop: '4px' } },
                   filteredItems.map((item) => {
                     const isSelected = selectedItem?.id === item.id
-                    const folder = item.kind === 'perceptual_lens' ? 'lenses' : 'policies'
+                    const folder = 'policies'
                     return h(
                       'div',
                       {
@@ -1480,7 +1578,7 @@ body[data-ds-dark-theme] .tacit-scope {
                 'div',
                 { style: { overflow: 'auto', paddingRight: '6px' } },
                 !selectedItem
-                  ? h('div', { style: { color: 'var(--dsw-alias-label-secondary)' } }, 'Select a Decision Policy or Perceptual Lens to inspect.')
+                  ? h('div', { style: { color: 'var(--dsw-alias-label-secondary)' } }, 'Select a Decision Policy to inspect.')
                   : h(
                       'div',
                       { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
@@ -1533,13 +1631,31 @@ body[data-ds-dark-theme] .tacit-scope {
                             'button',
                             {
                               type: 'button',
-                              onClick: () => handlePromoteToRegression(selectedItem.id),
+                              onClick: () => handleGraduateToSkill(selectedItem, true),
                               style: {
                                 padding: '6px 11px',
                                 borderRadius: '6px',
                                 border: '1px solid color-mix(in srgb, var(--tacit-teal) 40%, transparent)',
                                 background: 'color-mix(in srgb, var(--tacit-teal) 14%, transparent)',
                                 color: 'var(--tacit-teal)',
+                                fontSize: '11.5px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              },
+                            },
+                            'Graduate to Skill'
+                          ),
+                          h(
+                            'button',
+                            {
+                              type: 'button',
+                              onClick: () => handlePromoteToRegression(selectedItem.id),
+                              style: {
+                                padding: '6px 11px',
+                                borderRadius: '6px',
+                                border: '1px solid color-mix(in srgb, var(--tacit-accent) 40%, transparent)',
+                                background: 'color-mix(in srgb, var(--tacit-accent) 14%, transparent)',
+                                color: 'var(--tacit-accent)',
                                 fontSize: '11.5px',
                                 fontWeight: 600,
                                 cursor: 'pointer',
@@ -1579,7 +1695,7 @@ body[data-ds-dark-theme] .tacit-scope {
                               type: 'button',
                               onClick: () =>
                                 requestDelete(
-                                  selectedItem.kind === 'perceptual_lens' ? 'lenses' : 'policies',
+                                  'policies',
                                   selectedItem.id,
                                   selectedItem.title
                                 ),
@@ -1641,101 +1757,7 @@ body[data-ds-dark-theme] .tacit-scope {
                               )
                             )
                           )
-                        : selectedItem.kind === 'perceptual_lens'
-                          ? h(
-                              'div',
-                              { style: { display: 'flex', flexDirection: 'column', gap: '14px' } },
-                              // Attention Cues
-                              h(
-                                'div',
-                                {
-                                  style: {
-                                    padding: '12px 14px',
-                                    borderRadius: '8px',
-                                    background: 'color-mix(in srgb, var(--tacit-teal) 8%, transparent)',
-                                    border: '1px solid color-mix(in srgb, var(--tacit-teal) 28%, transparent)',
-                                  },
-                                },
-                                h(
-                                  'div',
-                                  { style: { fontSize: '12px', fontWeight: 700, color: 'var(--tacit-teal)', marginBottom: '8px' } },
-                                  'PERCEPTUAL ATTENTION CUES (What to Notice First)'
-                                ),
-                                (selectedItem.attention_cues || []).map((cue, idx) =>
-                                  h(
-                                    'div',
-                                    {
-                                      key: idx,
-                                      style: {
-                                        marginBottom: idx < selectedItem.attention_cues.length - 1 ? '10px' : 0,
-                                        fontSize: '12.5px',
-                                        lineHeight: 1.5,
-                                      },
-                                    },
-                                    h('div', { style: { fontWeight: 600 } }, `Signal: ${cue.signal}`),
-                                    h(
-                                      'div',
-                                      { style: { color: 'var(--dsw-alias-label-secondary)' } },
-                                      `Where to look: ${cue.where_to_look}`
-                                    ),
-                                    h(
-                                      'div',
-                                      { style: { color: 'var(--tacit-teal)' } },
-                                      `Meaning: ${cue.what_it_means}`
-                                    )
-                                  )
-                                )
-                              ),
-                              // Implausible Stories
-                              (selectedItem.implausible_stories || []).length > 0 &&
-                                h(
-                                  'div',
-                                  {
-                                    style: {
-                                      padding: '12px 14px',
-                                      borderRadius: '8px',
-                                      background: 'color-mix(in srgb, var(--tacit-red) 8%, transparent)',
-                                      border: '1px solid color-mix(in srgb, var(--tacit-red) 30%, transparent)',
-                                    },
-                                  },
-                                  h(
-                                    'div',
-                                    { style: { fontSize: '12px', fontWeight: 700, color: 'var(--tacit-red)', marginBottom: '8px' } },
-                                    'IMPLAUSIBLE STORIES TO REJECT (Red Herrings)'
-                                  ),
-                                  selectedItem.implausible_stories.map((st, idx) =>
-                                    h(
-                                      'div',
-                                      { key: idx, style: { fontSize: '12.5px', lineHeight: 1.5, marginBottom: '8px' } },
-                                      h('div', { style: { fontWeight: 600 } }, `Red Herring: ${st.claim}`),
-                                      h('div', { style: { color: 'var(--tacit-red)' } }, `Disproved by: ${st.contradicting_evidence}`),
-                                      h('div', { style: { color: 'var(--dsw-alias-label-primary)' } }, `Correction: ${st.correction}`)
-                                    )
-                                  )
-                                ),
-                              // Hypothesis Sequence
-                              (selectedItem.hypothesis_sequence || []).length > 0 &&
-                                h(
-                                  'div',
-                                  {
-                                    style: {
-                                      padding: '12px 14px',
-                                      borderRadius: '8px',
-                                      background: 'var(--dsw-alias-bg-layer-2)',
-                                      border: '1px solid var(--dsw-alias-border-l1)',
-                                    },
-                                  },
-                                  h(
-                                    'div',
-                                    { style: { fontSize: '12px', fontWeight: 700, marginBottom: '6px' } },
-                                    'ORDERED DIAGNOSTIC SEQUENCE'
-                                  ),
-                                  selectedItem.hypothesis_sequence.map((step, idx) =>
-                                    h('div', { key: idx, style: { fontSize: '12.5px', padding: '2px 0' } }, step)
-                                  )
-                                )
-                            )
-                          : h(
+                        : h(
                               'div',
                               { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
                               h(
@@ -1954,6 +1976,24 @@ body[data-ds-dark-theme] .tacit-scope {
                             'button',
                             {
                               type: 'button',
+                              onClick: () => handleGraduateToSkill(cand),
+                              style: {
+                                padding: '5px 12px',
+                                borderRadius: '6px',
+                                border: '1px solid color-mix(in srgb, var(--tacit-accent) 42%, transparent)',
+                                background: 'color-mix(in srgb, var(--tacit-accent) 14%, transparent)',
+                                color: 'var(--tacit-accent-strong)',
+                                fontSize: '12px',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              },
+                            },
+                            'Graduate to Skill'
+                          ),
+                          h(
+                            'button',
+                            {
+                              type: 'button',
                               onClick: () => handleCandidateDecision(cand.id, 'reject'),
                               style: {
                                 padding: '5px 12px',
@@ -2015,7 +2055,7 @@ body[data-ds-dark-theme] .tacit-scope {
                 h(
                   'div',
                   { style: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' } },
-                  'Test which DecisionPolicies and PerceptualLenses match a prompt or tool call, and inspect the exact conflict resolution trace.'
+                  'Test which DecisionPolicies match a prompt or tool call, and inspect the exact conflict resolution trace.'
                 ),
                 h('textarea', {
                   rows: 4,
@@ -2568,7 +2608,7 @@ body[data-ds-dark-theme] .tacit-scope {
           en: {
             'meta.title': 'Tacit knowledge studio',
             'meta.description':
-              'Extract, evaluate, and inject operator tacit knowledge (Decision Policies across Layers 1-5 and Perceptual Lenses) into DeepSeek Harness agents.',
+              'Extract, evaluate, and inject operator tacit knowledge (Decision Policies across Layers 1-5) into DeepSeek Harness agents.',
             'entry.label': 'Tacit Studio',
             'header.label': 'Tacit Knowledge',
           },

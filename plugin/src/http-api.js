@@ -98,12 +98,10 @@ export function registerTacitHttpApi(ctx, store) {
           config: k.config,
           counts: {
             policies: k.policies.length,
-            lenses: k.lenses.length,
             candidates: k.candidates.filter((c) => c.status === 'pending').length,
             regressions: k.regressions.length,
           },
           policies: k.policies,
-          lenses: k.lenses,
           candidates: k.candidates,
           regressions: k.regressions,
           activity,
@@ -123,8 +121,8 @@ export function registerTacitHttpApi(ctx, store) {
           return
         }
         const body = await readJsonBody(req)
-        const folder = body.folder || (body.item?.kind === 'perceptual_lens' ? 'lenses' : 'policies')
-        if (!['policies', 'lenses', 'candidates', 'regressions'].includes(folder)) {
+        const folder = body.folder || 'policies'
+        if (!['policies', 'candidates', 'regressions'].includes(folder)) {
           sendJson(res, 400, { error: `Invalid folder: ${folder}` })
           return
         }
@@ -169,7 +167,7 @@ export function registerTacitHttpApi(ctx, store) {
       'dsh-tacit-knowledge:api-item-delete'
     )
 
-    // 4. POST /api/tacit/candidate/decide — approve, edit+approve, or reject candidate
+    // 4. POST /api/tacit/candidate/decide — approve, edit+approve, reject, or graduate_to_skill candidate
     registerExact(
       '/api/tacit/candidate/decide',
       async (req, res) => {
@@ -178,17 +176,42 @@ export function registerTacitHttpApi(ctx, store) {
           return
         }
         const body = await readJsonBody(req)
-        if (!body.id || !['approve', 'reject'].includes(body.action)) {
-          sendJson(res, 400, { error: 'id and action (approve|reject) are required' })
+        if (!body.id || !['approve', 'reject', 'graduate_to_skill'].includes(body.action)) {
+          sendJson(res, 400, { error: 'id and action (approve|reject|graduate_to_skill) are required' })
           return
         }
         const outcome = store.decideCandidate(body.id, body.action, body.edits || null, {
           scopeLevel: body.scopeLevel || 'global',
           workspaceDir: body.workspaceDir || null,
+          skillName: body.skillName || null,
+          targetSection: body.targetSection || null,
         })
         sendJson(res, 200, { ok: true, ...outcome })
       },
       'dsh-tacit-knowledge:api-candidate-decide'
+    )
+
+    // 4b. POST /api/tacit/item/graduate — graduate a candidate or policy into a skill
+    registerExact(
+      '/api/tacit/item/graduate',
+      async (req, res) => {
+        if (req.method !== 'POST') {
+          sendJson(res, 405, { error: 'Method not allowed' })
+          return
+        }
+        const body = await readJsonBody(req)
+        if (!body.id || !body.skillName) {
+          sendJson(res, 400, { error: 'id and skillName are required' })
+          return
+        }
+        const outcome = store.graduateToSkill(body.id, {
+          skillName: body.skillName,
+          targetSection: body.targetSection || null,
+          workspaceDir: body.workspaceDir || null,
+        })
+        sendJson(res, 200, { ok: true, ...outcome })
+      },
+      'dsh-tacit-knowledge:api-item-graduate'
     )
 
     // 5. POST /api/tacit/regressions/run — execute Stage 1 or Stage 2 regression suite

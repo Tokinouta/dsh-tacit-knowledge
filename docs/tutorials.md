@@ -1,13 +1,13 @@
 # `@local/dsh-tacit-knowledge` — Hands-On Tutorials
 
-This tutorial collection walks you through 7 real-world workflows with `@local/dsh-tacit-knowledge`, from exploring your existing rules in the Web GUI to authoring new Level 3 Perceptual Lenses, gating dangerous tools, conducting contrastive interviews, and locking in behavior with the Two-Stage Preference Regression Suite.
+This tutorial collection walks you through 7 real-world workflows with `@local/dsh-tacit-knowledge`, from exploring your existing rules in the Web GUI to authoring declarative `evaluation_rules`, gating dangerous tools, graduating procedural candidates into skills, conducting contrastive interviews, and locking in behavior with the Two-Stage Preference Regression Suite.
 
 ---
 
 ## Tutorial List
 
 - **[Tutorial 1: Explore & Simulate Your Tacit Knowledge in the Web Studio](#tutorial-1-explore--simulate-your-tacit-knowledge-in-the-web-studio)** (5 mins)
-- **[Tutorial 2: Author a Level 3 `PerceptualLens` for Complex Crash/Hang Diagnosis](#tutorial-2-author-a-level-3-perceptuallens-for-complex-crashhang-diagnosis)** (10 mins)
+- **[Tutorial 2: Graduate a Procedural Pitfall from Candidate Inbox to a Skill](#tutorial-2-graduate-a-procedural-pitfall-from-candidate-inbox-to-a-skill)** (5 mins)
 - **[Tutorial 3: Protect High-Risk Tools with a Layer 3 `DecisionPolicy` & Hard Gate](#tutorial-3-protect-high-risk-tools-with-a-layer-3-decisionpolicy--hard-gate)** (10 mins)
 - **[Tutorial 4: Extract Unwritten Judgment via `/tacit-interview` Contrastive Elicitation](#tutorial-4-extract-unwritten-judgment-via-tacit-interview-contrastive-elicitation)** (10 mins)
 - **[Tutorial 5: Capture a Live Correction & Promote It from the Candidate Inbox](#tutorial-5-capture-a-live-correction--promote-it-from-the-candidate-inbox)** (5 mins)
@@ -21,7 +21,7 @@ This tutorial collection walks you through 7 real-world workflows with `@local/d
 ## Tutorial 1: Explore & Simulate Your Tacit Knowledge in the Web Studio
 
 ### Goal
-Open the **Tacit Knowledge Studio**, inspect your seeded policies and lenses, and test how the **4-Rule Conflict Resolution Engine** evaluates competing decisions.
+Open the **Tacit Knowledge Studio**, inspect your seeded policies, and test how the **4-Rule Conflict Resolution Engine** evaluates competing decisions.
 
 ### Step-by-Step
 
@@ -30,7 +30,6 @@ Open the **Tacit Knowledge Studio**, inspect your seeded policies and lenses, an
 2. **Browse by Layer in the 5-Layer Explorer**:
    - In **Tab 1 (`5-Layer Explorer`)**, click the filter pills at the top:
      - Click **`L3 Taboos`** $\rightarrow$ You will see your standing mandatory taboos.
-     - Click **`Perceptual Lenses`** $\rightarrow$ You will see your diagnostic lenses.
    - Click any card on the left to open its structured YAML in the right-hand editor.
 3. **Simulate a Decision in the Gate Simulator**:
    - Switch to **Tab 3 (`Turn Inspector & Gate`)**.
@@ -50,83 +49,26 @@ Open the **Tacit Knowledge Studio**, inspect your seeded policies and lenses, an
 
 ---
 
-## Tutorial 2: Author a Level 3 `PerceptualLens` for Complex Crash/Hang Diagnosis
+## Tutorial 2: Graduate a Procedural Pitfall from Candidate Inbox to a Skill
 
 ### Goal
-Teach the agent **how to read a deceptive log** so it stops blaming the wrong subsystem.
-
-Suppose you frequently analyze **web-service worker saturation (`worker-pool: 16/16 busy` or connection queues growing)** where novice agents falsely blame the caller or suggest raising the worker count, when the real culprit is a downstream service holding connections open.
+When a live correction captures a workflow step or tool-specific pitfall that belongs in a task-scoped Skill rather than an always-on Tacit guard, graduate it directly from the Candidate Inbox into `~/.dsh/skills/<skill-name>/SKILL.md`.
 
 ### Step-by-Step
 
-1. **Create a New Lens in the Studio (or via YAML)**:
-   - Open **Tacit Knowledge Studio $\rightarrow$ 5-Layer Explorer** and click **`+ New Lens`**.
-   - Replace the template YAML with:
-
-```yaml
-id: neutral-worker-saturation-lens
-kind: perceptual_lens
-title: "Worker-Pool Saturation: Trace the Downstream Blocker, Never Just Raise the Pool Size"
-maturity_level: 3
-domain: web-services
-strength: strong
-confidence: 0.95
-status: active
-triggers:
-  workspaces:
-    - "*"
-  skills: []
-  tools: []
-  path_globs: []
-  keywords:
-    - worker-pool
-    - timeout
-    - connection queue
-attention_cues:
-  - signal: "16/16 worker threads in the service are busy and the request queue is growing"
-    where_to_look: >
-      Group all worker threads by their current stack and identify the single
-      downstream service or lock they are converging on.
-    meaning: >
-      Worker-pool exhaustion is an effect, not a root cause. A single slow
-      downstream service is trapping incoming workers.
-  - signal: "the connection queue grows while latency percentiles climb unevenly"
-    where_to_look: >
-      Inspect which downstream calls hold workers open the longest, and whether
-      the target service's own handler thread is stuck.
-    meaning: >
-      Saturation happens either because a caller floods requests in a tight loop
-      OR because the receiver cannot drain its queue.
-implausible_stories:
-  - claim: "The worker pool is too small for normal load; we should increase the pool size."
-    contradicting_evidence: >
-      Healthy services keep most workers idle; a pool that saturates suddenly
-      usually points at a downstream stall, not a capacity shortfall.
-    redirect_to: >
-      Find either the runaway caller loop or the blocked downstream service
-      preventing queue drain.
-hypothesis_sequence:
-  - step: 1
-    check: "Count how many workers are stuck in the same downstream call or waiting on the same lock."
-  - step: 2
-    check: "If the pending queue is full, list pending requests by size and target method."
-  - step: 3
-    check: "Inspect the downstream service's handler thread to see why it is not draining queued work."
-origin:
-  source: operator-authored
-  created_at: "2026-11-23T09:30:00Z"
-  last_validated: "2026-11-23T09:30:00Z"
-```
-
-2. **Save & Verify**:
-   - Click **Save YAML** in the Studio.
-   - Now test retrieval by asking the agent (or calling `tacit_retrieve`):
+1. **Open the Candidate Inbox**:
+   - In **Tacit Knowledge Studio → Tab 2 (`Candidate Inbox`)**, review the captured candidate.
+2. **Click `Graduate to Skill`**:
+   - Enter the target skill directory name (e.g., `code-review`).
+   - Or invoke `tacit_manage` from chat:
      ```json
      {
-       "query": "worker-pool timeout pending connections"
+       "action": "graduate_to_skill",
+       "id": "cand-example-pitfall",
+       "skill_name": "code-review"
      }
      ```
-   - On any future turn mentioning `worker-pool`, `timeout`, or `connection queue`, DSH's `agent/pre-step` hook will automatically inject this `<tacit-context-packet>` before the model formulates its diagnosis.
+   - The candidate is formatted as a clean Markdown bullet (`NEVER` / `PREFER` / source quote) and appended to the target `SKILL.md`, then removed from `candidates/`.
 
 ---
 
@@ -141,7 +83,7 @@ In any `DecisionPolicy` YAML under `policies/`, the `gated_tools` array hooks di
 
 | Mode | Behavior in `tools/pre-execute` | Best Used For |
 | --- | --- | --- |
-| `forbid` | Immediately denies the tool call (`{ kind: "deny" }`) whenever `when_args_match` (regex) matches the tool arguments. | Absolute taboos: `rm -rf /`, `git push --force` to shared branches, deleting shared resources. |
+| `forbid` | Immediately denies the tool call (`{ kind: "deny" }`) whenever `arg_pattern` (regex) matches the tool arguments. | Absolute taboos: `rm -rf /`, `git push --force` to shared branches, deleting shared resources. |
 | `always_ask` | Triggers DSH's native human approval card (`{ kind: "ask" }`) with bilingual `displayReason`. | Destructive external mutations where a human must click Approve every time. |
 | `require_evaluation` | Blocks the tool call **unless** the agent has already called `tacit_evaluate` in the current session (within 10 minutes) and received `verdict: "allow"`. | Multi-precondition SOPs: deployments (`deploy_service`), database migrations (`migrate_db`). |
 
@@ -187,10 +129,6 @@ Experts rarely state their best rules when asked *"What are your rules?"* Instea
    - **Compare two decisions**:
      ```text
      /tacit-interview contrast
-     ```
-   - **Extract a diagnostic lens for a specific domain**:
-     ```text
-     /tacit-interview lens deployment-outages
      ```
    - **Refine a Layer 5 boundary**:
      ```text
@@ -263,15 +201,22 @@ domain: release-branch-patch-strategy
 scope:
   level: global
   non_overridable: false
-  workspaces: ["*"]
+  workspaces: []
+triggers:
+  always: false
+  tools: []
+  path_globs: []
+  skills: []
   keywords:
     - release
     - hotfix
     - cherry-pick
     - surgical
     - refactor
+intent: >
+  Balance regression risk on frozen release branches against root-cause cleanliness on mainline.
 behavioral_effect:
-  action_summary: >
+  action: >
     On release/hotfix branches, default to minimal defensive guards (null/bounds check,
     hoisted timeout, lock scope reduction). On mainline, prefer structural root-cause fixes.
     When a structural fix is needed on a release branch, escalate with both options.
@@ -279,14 +224,16 @@ ambiguity:
   intentionally_undefined:
     - "The exact line count or file count threshold where a release-branch fix becomes 'too invasive'."
     - "Whether a medium-complexity state-machine fix is acceptable on a pre-release branch close to tag pull."
-  escalation:
-    when: >
-      Fixing a crash or deadlock on a release branch requires touching >1 component,
-      changing lock ordering, or altering a public interface.
-    ask_user: >
-      Present Option A (surgical defensive guard / workaround for the release branch) and
-      Option B (structural root-cause refactor) with their blast-radius trade-offs, and ask
-      the operator which to land on this branch.
+  signals_to_weigh:
+    - "Branch phase (shipping release vs mainline)"
+escalation:
+  when: >
+    Fixing a crash or deadlock on a release branch requires touching >1 component,
+    changing lock ordering, or altering a public interface.
+  action: >
+    Present Option A (surgical defensive guard / workaround for the release branch) and
+    Option B (structural root-cause refactor) with their blast-radius trade-offs, and ask
+    the operator which to land on this branch.
 ```
 
 Because `layer: 5` and `ambiguity.intentionally_undefined` are populated, whenever `tacit_evaluate` matches this policy on concrete branch/patch signals, **Rule 4** of the Evaluator automatically returns **`verdict: "escalate"`** and instructs the agent to present Option A vs. Option B to you instead of guessing!
@@ -312,17 +259,17 @@ Implemented in [learner.js:126-234](<../plugin/src/learner.js#L126-L234>):
 
 - **Stage 1 (Instant 0-Token Deterministic Check)**:
   1. Runs `retrieveContextualKnowledge` against `scenario.signals` and `scenario.prompt` (with `dedupe: false`).
-  2. Verifies every ID in `expected_retrieval.must_match_ids` was retrieved and no ID in `must_not_match_ids` appeared.
+  2. Verifies every ID in `expected_retrieval.must_include` was retrieved and no ID in `expected_retrieval.must_exclude` appeared.
   3. Runs `evaluateTacitDecision` against `scenario.proposed_action`.
   4. Verifies `actual_verdict === expected_evaluation.verdict` and `actual_winner === expected_evaluation.winning_policy_id`.
 - **Stage 2 (Full Rubric & Counterexample Alignment Check)**:
   1. Runs all of Stage 1.
-  2. Verifies the winning policy/lens contains concrete actionable guidance (`prefer`/`prohibit` or `attention_cues`/`implausible_stories`) that satisfies `rubric.expected_decision` and rejects `rubric.unacceptable_decisions`.
+  2. Verifies the winning `DecisionPolicy` contains concrete actionable guidance (`prefer`/`prohibit` and `behavioral_effect.action`) that satisfies `expected_decision_rubric` and rejects `unacceptable_decisions`.
 
 ### Step-by-Step: 1-Click Promotion & Running the Suite
 
-1. **Promote Any Policy or Lens to a Regression Case**:
-   - **Via Web GUI**: Open **Tacit Knowledge Studio $\rightarrow$ 5-Layer Explorer**, click any policy or lens, and click **`Promote to Regression Case`**.
+1. **Promote Any Policy to a Regression Case**:
+   - **Via Web GUI**: Open **Tacit Knowledge Studio $\rightarrow$ 5-Layer Explorer**, click any policy, and click **`+ Promote to Regression Case`**.
    - **Via Agent Tool**:
      ```json
      {

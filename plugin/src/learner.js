@@ -143,7 +143,7 @@ export function detectTacitSignalInText(userText) {
   return {
     detected: true,
     labels: matchedLabels,
-    proposed_kind: isPerceptual ? 'perceptual_lens' : 'decision_policy',
+    proposed_kind: 'decision_policy',
     layer: isTaboo ? 3 : 2,
     category: isPerceptual ? 'intuition' : isTaboo ? 'taboo' : 'heuristic',
     strength: isTaboo ? 'mandatory' : 'strong',

@@ -1,5 +1,35 @@
 import { STRENGTH_RANK, estimateTokens } from './store.js'
 
+/**
+ * Tools that appear in almost every step of almost every session. Their name is
+ * situational evidence of nothing, so a tool trigger naming one of them can
+ * never fire alone — it needs corroboration from command text, a path, or a
+ * skill. Without this, any policy that lists `bash` matches every step forever
+ * (and, at mandatory strength, re-injects every step).
+ */
+const GENERIC_TOOLS = new Set([
+  'bash',
+  'shell',
+  'write',
+  'edit',
+  'multi_edit',
+  'apply_patch',
+  'read',
+  'grep',
+  'glob',
+  'list',
+  'ls',
+  'task',
+])
+
+export function isGenericTool(name) {
+  const n = String(name || '')
+    .toLowerCase()
+    .split('__')
+    .pop()
+  return GENERIC_TOOLS.has(n)
+}
+
 function globToRegex(glob) {
   const escaped = String(glob || '')
     .replace(/[.+^${}()|[\]\\]/g, '\\$&')
@@ -15,12 +45,34 @@ export function matchPathGlob(pathStr, globs = []) {
   const normalized = String(pathStr).replace(/\\/g, '/')
   for (const g of globs) {
     try {
-      const rx = globToRegex(g)
-      if (rx.test(normalized) || normalized.includes(String(g).replace(/\*\*/g, '').replace(/\*/g, ''))) {
-        return g
+      const globStr = String(g || '').replace(/\\/g, '/')
+      const rx = globToRegex(globStr)
+      if (rx.test(normalized)) return g
+      // Allow relative glob patterns without leading '**/' to match a path suffix
+      if (!globStr.startsWith('/') && !globStr.startsWith('**/')) {
+        const suffixRx = globToRegex(`**/${globStr}`)
+        if (suffixRx.test(normalized)) return g
       }
     } catch {
       // ignore invalid glob
+    }
+  }
+  return null
+}
+
+/**
+ * Match a policy's `triggers.command_regex` against the command text actually
+ * executed this turn. This is the signal that makes "run smaps_rollup on the
+ * device" distinguishable from "ran a shell command" — the same shape the
+ * existing `gated_tools[].arg_pattern` gate already uses.
+ */
+export function matchCommandRegexes(corpus, regexes = []) {
+  if (!corpus || !Array.isArray(regexes) || regexes.length === 0) return null
+  for (const rx of regexes) {
+    try {
+      if (new RegExp(String(rx), 'i').test(corpus)) return String(rx)
+    } catch {
+      // ignore invalid regex
     }
   }
   return null
@@ -98,14 +150,14 @@ export function extractSkillNames(messages = []) {
  * Tier 1: Always-on Tacit Constitution (compact global mandatory values & taboos).
  */
 export function formatAlwaysOnConstitution(store, workspaceDir = null) {
-  const { policies, lenses } = store.loadKnowledge(workspaceDir)
+  const { policies } = store.loadKnowledge(workspaceDir)
   const mandatoryAlways = policies.filter(
     (p) => p.status !== 'disabled' && (p.triggers?.always || (p.strength === 'mandatory' && p.layer <= 3))
   )
 
   const lines = [
     '## TACIT KNOWLEDGE CONSTITUTION & DECISION PROTOCOL',
-    'You are equipped with the operator\'s explicit Tacit Knowledge Repository (`DecisionPolicy` across Layers 1–5 and `PerceptualLens` for diagnostic anomalies).',
+    'You are equipped with the operator\'s explicit Tacit Knowledge Repository (`DecisionPolicy` across Layers 1–5).',
     '',
     '### Standing Mandatory Taboos & Values (Tier 1)',
   ]
@@ -122,7 +174,7 @@ export function formatAlwaysOnConstitution(store, workspaceDir = null) {
   lines.push(
     '',
     '### Tacit Knowledge Protocol',
-    '1. **Contextual Packet (`<tacit-context-packet>`)**: When turn/step signals match specific policies or perceptual lenses, a `<tacit-context-packet>` is injected before the step. Apply `DecisionPolicy` constraints and `PerceptualLens` `attention_cues` / `implausible_stories` directly.',
+    '1. **Contextual Packet (`<tacit-context-packet>`)**: When turn/step signals match specific policies, a `<tacit-context-packet>` is injected before the step. Apply `DecisionPolicy` constraints directly.',
     '2. **High-Risk & Ambiguous Decisions (`tacit_evaluate`)**: Before executing gated/irreversible operations (deployments, build submissions, code-review label operations, or release-branch architectural trade-offs), call `tacit_evaluate` to verify compliance and conflict resolution. If `verdict === "escalate"`, stop and ask the user.',
     '3. **Explicit Search (`tacit_retrieve`)**: When entering an unfamiliar subsystem or debugging a subtle crash or stall trace, call `tacit_retrieve` with domain/signal keywords.',
     '4. **Live Correction Capture (`tacit_propose_candidate`)**: When the user corrects a judgment, states an engineering taboo, or explains why one diagnostic story/patch beats another, call `tacit_propose_candidate` to stage a structured candidate in the Tacit Studio Inbox (without blocking the main task).'
@@ -136,11 +188,10 @@ export function formatAlwaysOnConstitution(store, workspaceDir = null) {
  */
 export function retrieveContextualKnowledge(store, signals = {}, options = {}) {
   const workspaceDir = signals.workspace || options.workspaceDir || null
-  const { config, policies, lenses } = store.loadKnowledge(workspaceDir)
-  const allItems = [
-    ...policies.map((p) => ({ ...p, kind: 'decision_policy' })),
-    ...lenses.map((l) => ({ ...l, kind: 'perceptual_lens' })),
-  ].filter((item) => item.status !== 'disabled')
+  const { config, policies } = store.loadKnowledge(workspaceDir)
+  const allItems = policies
+    .map((p) => ({ ...p, kind: 'decision_policy' }))
+    .filter((item) => item.status !== 'disabled')
 
   const textCorpus = [
     signals.query || '',
@@ -155,6 +206,7 @@ export function retrieveContextualKnowledge(store, signals = {}, options = {}) {
   const activeTools = new Set((signals.tools || []).map((t) => String(t)))
   const activeSkills = new Set((signals.skills || []).map((s) => String(s)))
   const activePaths = (signals.paths || []).map((p) => String(p))
+  const commandCorpus = (signals.commands || []).map((c) => String(c)).join('\n')
   const domainFilter = signals.domain ? String(signals.domain).toLowerCase() : null
   const kindFilter = signals.kind && signals.kind !== 'all' ? signals.kind : null
 
@@ -162,7 +214,8 @@ export function retrieveContextualKnowledge(store, signals = {}, options = {}) {
 
   for (const item of allItems) {
     if (kindFilter && item.kind !== kindFilter) continue
-    if (domainFilter && !String(item.domain || '').toLowerCase().includes(domainFilter)) {
+    const itemDomain = String(item.domain || item.scope?.domain || '').toLowerCase()
+    if (domainFilter && !itemDomain.includes(domainFilter)) {
       // still allow if keyword/id matches strongly, otherwise skip when explicit domain filter requested
       if (!String(item.id).toLowerCase().includes(domainFilter) && !String(item.title).toLowerCase().includes(domainFilter)) {
         continue
@@ -172,31 +225,51 @@ export function retrieveContextualKnowledge(store, signals = {}, options = {}) {
     const reasons = []
     let triggerScore = 0
 
-    // 1. Workspace match
+    // 1. Workspace scope constraint & boost
     const wsList = item.scope?.workspaces || []
-    if (workspaceDir && Array.isArray(wsList) && wsList.length > 0) {
+    let matchedWorkspacePattern = null
+    if (Array.isArray(wsList) && wsList.length > 0) {
+      if (!workspaceDir) continue
       for (const wsPattern of wsList) {
         if (workspaceDir.includes(wsPattern) || matchPathGlob(workspaceDir, [wsPattern])) {
-          reasons.push(`workspace:${wsPattern}`)
-          triggerScore += 3
+          matchedWorkspacePattern = wsPattern
           break
         }
       }
+      if (!matchedWorkspacePattern) continue
     }
 
     // 2. Tool match — structured signals only (a prompt merely containing the
     // word "write" is not a write-tool execution, so the text corpus must
     // never fire a tool trigger).
+    const toolGlobs = item.triggers?.path_globs || []
+    const pathCorroborates = toolGlobs.length > 0 && activePaths.some((p) => matchPathGlob(p, toolGlobs))
+    const commandHit = matchCommandRegexes(commandCorpus, item.triggers?.command_regex)
+    const commandCorroborates = Boolean(commandHit)
+    const skillCorroborates = (item.triggers?.skills || []).some((s) => activeSkills.has(s))
+
     for (const t of item.triggers?.tools || []) {
       if (!activeTools.has(t)) continue
       // AND-gate: when the policy also declares path_globs, a tool match only
       // counts when an active path corroborates it ("real C/C++ edits only"),
       // so a write tool call outside the policy's file scope does not fire.
-      const toolGlobs = item.triggers?.path_globs || []
-      if (toolGlobs.length > 0 && !activePaths.some((p) => matchPathGlob(p, toolGlobs))) {
+      if (toolGlobs.length > 0 && !pathCorroborates && !commandCorroborates) {
+        continue
+      }
+      // Generic tools (`bash`, `write`, `read`, …) are evidence of nothing on
+      // their own: they run in nearly every step. Require corroboration from
+      // command text, a path, or a skill before they may activate a policy.
+      if (isGenericTool(t) && !pathCorroborates && !commandCorroborates && !skillCorroborates) {
         continue
       }
       reasons.push(`tool:${t}`)
+      triggerScore += 4
+    }
+
+    // 2b. Command-text match — the precondition's actual content, independent of
+    // which tool carried it. This is what makes `smaps_rollup` reachable at all.
+    if (commandHit) {
+      reasons.push(`command:${commandHit}`)
       triggerScore += 4
     }
 
@@ -227,16 +300,35 @@ export function retrieveContextualKnowledge(store, signals = {}, options = {}) {
       }
     }
 
-    // 6. Direct ID / title / domain query match (for explicit tool searches)
+    // 6. Direct ID / domain token match (for explicit tool searches)
     if (signals.query && !signals.strictTriggersOnly) {
       const qLower = String(signals.query).toLowerCase()
-      const qTokens = qLower.split(/[^a-z0-9_-]+/).filter((t) => t.length >= 5)
-      const searchable = `${item.id} ${item.domain}`.toLowerCase()
+      const qTokens = qLower.split(/[^a-z0-9]+/).filter((t) => t.length >= 5)
+      const searchableTokens = new Set(
+        `${item.id || ''} ${item.domain || item.scope?.domain || ''}`
+          .toLowerCase()
+          .split(/[^a-z0-9]+/)
+          .filter(Boolean)
+      )
       for (const tok of qTokens) {
-        if (searchable.includes(tok)) {
+        if (searchableTokens.has(tok)) {
           reasons.push(`query:${tok}`)
           triggerScore += 1.0
         }
+      }
+    }
+
+    // Workspace scope adds a score boost once at least one trigger fired, or fires alone
+    // only when the policy defines no specific triggers (tools/skills/path_globs/keywords).
+    if (matchedWorkspacePattern) {
+      const hasSpecificTriggers =
+        (item.triggers?.tools?.length || 0) > 0 ||
+        (item.triggers?.skills?.length || 0) > 0 ||
+        (item.triggers?.path_globs?.length || 0) > 0 ||
+        (item.triggers?.keywords?.length || 0) > 0
+      if (reasons.length > 0 || !hasSpecificTriggers) {
+        reasons.unshift(`workspace:${matchedWorkspacePattern}`)
+        triggerScore += 3
       }
     }
 
@@ -276,7 +368,11 @@ export function retrieveContextualKnowledge(store, signals = {}, options = {}) {
   // path signals) rather than a text hit (keyword / workspace / query).
   const hasStructuredReason = (item) =>
     (item._matchReasons || []).some(
-      (r) => r.startsWith('tool:') || r.startsWith('skill:') || r.startsWith('path:')
+      (r) =>
+        r.startsWith('tool:') ||
+        r.startsWith('skill:') ||
+        r.startsWith('path:') ||
+        r.startsWith('command:')
     )
 
   for (const item of matched) {
@@ -286,7 +382,10 @@ export function retrieveContextualKnowledge(store, signals = {}, options = {}) {
     // structured evidence matched this step; otherwise it follows the same
     // once-per-session rule as everything else.
     if (dedupe && injectedSet.has(item.id)) {
-      if (item.strength !== 'mandatory' || !hasStructuredReason(item)) {
+      // Re-injection is an explicit opt-in (`injection: every_step`), never a
+      // side effect of strength: `mandatory` means "blocking if violated", not
+      // "repeat this block every step". Default is once per session.
+      if (item.injection !== 'every_step' || !hasStructuredReason(item)) {
         continue
       }
     }
@@ -319,32 +418,6 @@ export function retrieveContextualKnowledge(store, signals = {}, options = {}) {
 }
 
 export function formatSingleItemBlock(item) {
-  if (item.kind === 'perceptual_lens') {
-    const cues = (item.attention_cues || [])
-      .map(
-        (c, i) =>
-          `  - Cue ${i + 1} [${c.signal}]: Look at ${c.where_to_look} -> ${c.what_it_means}`
-      )
-      .join('\n')
-    const implausible = (item.implausible_stories || [])
-      .map(
-        (s) =>
-          `  - IMPLAUSIBLE STORY: ${s.claim}\n    Contradicted by: ${s.contradicting_evidence}\n    Correction: ${s.correction}`
-      )
-      .join('\n')
-    const seq = (item.hypothesis_sequence || []).map((h) => `  - ${h}`).join('\n')
-    return [
-      `[PERCEPTUAL LENS: ${item.id}] (${(item.strength || 'strong').toUpperCase()} · confidence=${item.confidence})`,
-      `Title: ${item.title}`,
-      `Matched on: ${(item._matchReasons || []).join(', ')}`,
-      cues ? `Attention Cues:\n${cues}` : '',
-      implausible ? `Implausible Stories to Reject:\n${implausible}` : '',
-      seq ? `Diagnostic Sequence:\n${seq}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n')
-  }
-
   const prohibits = (item.behavioral_effect?.prohibit || []).map((p) => `  - NEVER: ${p}`).join('\n')
   const prefers = (item.behavioral_effect?.prefer || []).map((p) => `  - PREFER: ${p}`).join('\n')
   const ambiguity =
@@ -357,12 +430,14 @@ export function formatSingleItemBlock(item) {
     ? `Escalation Trigger: WHEN ${item.escalation.when} -> ${item.escalation.action}`
     : ''
 
+  const actionText = item.behavioral_effect?.action || ''
+  const showAction = actionText && actionText.trim() !== String(item.intent || '').trim()
   return [
     `[DECISION POLICY: ${item.id}] (${(item.strength || 'strong').toUpperCase()} · L${item.layer} ${item.category} · confidence=${item.confidence})`,
     `Title: ${item.title}`,
     `Matched on: ${(item._matchReasons || []).join(', ')}`,
     `Intent: ${item.intent}`,
-    `Action: ${item.behavioral_effect?.action || ''}`,
+    showAction ? `Action: ${actionText}` : '',
     prohibits,
     prefers,
     ambiguity,
@@ -376,7 +451,7 @@ export function formatTacitContextPacket(items) {
   if (!items || items.length === 0) return ''
   return [
     '<tacit-context-packet>',
-    'The following operator tacit knowledge policies and perceptual lenses matched the current turn signals. Apply them before deciding or calling gated tools:',
+    'The following operator tacit knowledge policies matched the current turn signals. Apply them before deciding or calling gated tools:',
     '',
     ...items.map((it) => it._formatted || formatSingleItemBlock(it)),
     '</tacit-context-packet>',

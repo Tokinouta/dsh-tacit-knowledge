@@ -22,7 +22,7 @@ export function registerTacitTools(ctx, store) {
   ctx.tools.register({
     name: 'tacit_retrieve',
     description:
-      'Search and retrieve the operator\'s explicit Tacit Knowledge (DecisionPolicies across Layers 1–5 and PerceptualLenses for diagnostic anomalies/cues). Call this when entering an unfamiliar domain, debugging subtle crashes or stalls, or checking operator conventions.',
+      'Search and retrieve the operator\'s explicit Tacit Knowledge (DecisionPolicies across Layers 1–5). Call this when entering an unfamiliar domain, checking pre-action guardrails, or verifying operator conventions.',
     parameters: {
       type: 'object',
       properties: {
@@ -33,11 +33,6 @@ export function registerTacitTools(ctx, store) {
         domain: {
           type: 'string',
           description: 'Optional domain filter (e.g., "android-native", "release-builds", "code-review").',
-        },
-        kind: {
-          type: 'string',
-          enum: ['all', 'decision_policy', 'perceptual_lens'],
-          description: 'Filter by archetype kind (default: "all").',
         },
         tools: {
           type: 'array',
@@ -63,7 +58,7 @@ export function registerTacitTools(ctx, store) {
           workspace: workspaceDir,
           query: args.query,
           domain: args.domain,
-          kind: args.kind || 'all',
+          kind: 'decision_policy',
           tools: args.tools || [],
           paths: args.paths || [],
         },
@@ -149,7 +144,7 @@ export function registerTacitTools(ctx, store) {
 
       const summaryLines = [
         `### Tacit Policy Evaluation Verdict: \`${evalResult.verdict.toUpperCase()}\``,
-        `- **Winning Policy / Lens**: ${evalResult.winning_policy_id ? `\`${evalResult.winning_policy_id}\` (${evalResult.winning_policy_title})` : 'None'}`,
+        `- **Winning Policy**: ${evalResult.winning_policy_id ? `\`${evalResult.winning_policy_id}\` (${evalResult.winning_policy_title})` : 'None'}`,
         `- **Explanation**: ${evalResult.explanation}`,
       ]
 
@@ -181,18 +176,18 @@ export function registerTacitTools(ctx, store) {
   ctx.tools.register({
     name: 'tacit_propose_candidate',
     description:
-      'Non-blockingly propose and stage a new Tacit Knowledge candidate (`DecisionPolicy` or `PerceptualLens`) into the Tacit Studio Candidate Inbox when the user corrects a judgment, reveals a taboo, or shares a diagnostic heuristic during conversation.',
+      'Non-blockingly propose and stage a new Tacit Knowledge candidate (`DecisionPolicy`) into the Tacit Studio Candidate Inbox when the user corrects a judgment, reveals a taboo, or shares a pre-action heuristic during conversation.',
     parameters: {
       type: 'object',
       properties: {
         title: {
           type: 'string',
-          description: 'Concise title of the tacit policy or perceptual lens.',
+          description: 'Concise title of the tacit decision policy.',
         },
         proposed_kind: {
           type: 'string',
-          enum: ['decision_policy', 'perceptual_lens'],
-          description: 'Whether this is a Level 2 DecisionPolicy or a Level 3 PerceptualLens.',
+          enum: ['decision_policy'],
+          description: 'Archetype kind (`decision_policy`).',
         },
         domain: {
           type: 'string',
@@ -236,7 +231,7 @@ export function registerTacitTools(ctx, store) {
           description: 'Brief quote or paraphrase of the user correction/insight that prompted this candidate.',
         },
       },
-      required: ['title', 'proposed_kind', 'domain', 'summary'],
+      required: ['title', 'domain', 'summary'],
       additionalProperties: false,
     },
     output: TEXT_SUMMARY_OUTPUT,
@@ -246,10 +241,10 @@ export function registerTacitTools(ctx, store) {
       const candidate = store.proposeCandidate(
         {
           title: args.title,
-          proposed_kind: args.proposed_kind,
+          proposed_kind: 'decision_policy',
           domain: args.domain,
           layer: args.layer || (args.category === 'taboo' ? 3 : 2),
-          category: args.category || (args.proposed_kind === 'perceptual_lens' ? 'intuition' : 'heuristic'),
+          category: args.category || 'heuristic',
           strength: args.strength || 'strong',
           summary: args.summary,
           prohibit: args.prohibit || [],
@@ -294,7 +289,7 @@ export function registerTacitTools(ctx, store) {
   ctx.tools.register({
     name: 'tacit_manage',
     description:
-      'Inspect, approve/reject candidates, create/update/delete Tacit Knowledge entries, promote items to regression test cases, or run the Two-Stage Preference Regression Suite.',
+      'Inspect, approve/reject candidates, graduate procedural candidates/policies to a Skill, create/update/delete Tacit Knowledge entries, promote items to regression test cases, or run the Two-Stage Preference Regression Suite.',
     parameters: {
       type: 'object',
       properties: {
@@ -304,6 +299,8 @@ export function registerTacitTools(ctx, store) {
             'status',
             'approve_candidate',
             'reject_candidate',
+            'graduate_to_skill',
+            'save_item',
             'delete_item',
             'promote_to_regression',
             'run_regressions',
@@ -313,12 +310,29 @@ export function registerTacitTools(ctx, store) {
         },
         id: {
           type: 'string',
-          description: 'Target candidate ID, policy ID, lens ID, or regression ID.',
+          description: 'Target candidate ID, policy ID, or regression ID.',
         },
         folder: {
           type: 'string',
-          enum: ['policies', 'lenses', 'candidates', 'regressions'],
+          enum: ['policies', 'candidates', 'regressions'],
           description: 'Target folder for delete_item.',
+        },
+        skill_name: {
+          type: 'string',
+          description: 'Target skill name for graduate_to_skill (e.g., "code-review").',
+        },
+        target_section: {
+          type: 'string',
+          description: 'Optional target section heading inside the skill for graduate_to_skill.',
+        },
+        item: {
+          type: 'object',
+          description: 'Item object payload for save_item.',
+        },
+        scope_level: {
+          type: 'string',
+          enum: ['global', 'workspace'],
+          description: 'Target scope for save_item or approve_candidate.',
         },
         regression_mode: {
           type: 'string',
@@ -348,7 +362,6 @@ export function registerTacitTools(ctx, store) {
           `- **Global Root**: \`${k.globalRoot}\``,
           `- **Workspace Root**: \`${k.workspaceRoot || '(none)'}\``,
           `- **Active Decision Policies**: ${k.policies.length}`,
-          `- **Active Perceptual Lenses**: ${k.lenses.length}`,
           `- **Pending Candidates in Inbox**: ${k.candidates.filter((c) => c.status === 'pending').length}`,
           `- **Preference Regression Cases**: ${k.regressions.length}`,
         ].join('\n')
@@ -356,7 +369,6 @@ export function registerTacitTools(ctx, store) {
           summary,
           data: {
             policies: k.policies.length,
-            lenses: k.lenses.length,
             candidates: k.candidates.length,
             regressions: k.regressions.length,
           },
@@ -378,6 +390,38 @@ export function registerTacitTools(ctx, store) {
         return {
           summary: `Rejected and removed candidate \`${args.id}\`.`,
           data: res,
+        }
+      }
+
+      if (args.action === 'graduate_to_skill') {
+        if (!args.id) throw new Error('id is required for graduate_to_skill')
+        const res = store.graduateToSkill(args.id, {
+          skillName: args.skill_name,
+          targetSection: args.target_section,
+          workspaceDir,
+        })
+        return {
+          summary: [
+            `Graduated \`${args.id}\` from \`${res.sourceFolder}\` to skill \`${res.skillName}\` (${res.writtenTo ? `appended to \`${res.writtenTo}\`` : `prepared snippet for \`${res.skillFile}\``}).`,
+            '',
+            '```markdown',
+            res.snippet.trimEnd(),
+            '```',
+          ].join('\n'),
+          data: res,
+        }
+      }
+
+      if (args.action === 'save_item') {
+        if (!args.item || typeof args.item !== 'object') throw new Error('item object is required for save_item')
+        const folder = args.folder || 'policies'
+        const saved = store.saveItem(folder, args.item, {
+          scopeLevel: args.scope_level || args.item.scope?.level || 'global',
+          workspaceDir,
+        })
+        return {
+          summary: `Saved \`${saved.id}\` in \`${folder}\` (${saved._sourceScope}).`,
+          data: { item: saved },
         }
       }
 
@@ -439,7 +483,7 @@ export function registerTacitTools(ctx, store) {
         }
         const lines = [
           `### Dream Report (${dreamReport.dryRun ? 'DRY RUN — nothing applied' : 'APPLIED'}) — ${dreamReport.ranAt}`,
-          `- Items: ${dreamReport.stats.items.policies} policies, ${dreamReport.stats.items.lenses} lenses, ${dreamReport.stats.items.pending} pending candidates`,
+          `- Items: ${dreamReport.stats.items.policies} policies, ${dreamReport.stats.items.pending} pending candidates`,
           `- Activity since last dream: ${dreamReport.stats.activity.injectionEvents} injections, ${dreamReport.stats.activity.distinctMatchedItems} distinct items matched`,
           `- Drift (enabled, never injected, aged ≥ threshold): ${dreamReport.drift.length}${
             dreamReport.drift.length ? `\n${dreamReport.drift.map((d) => `  - ${d.kind} \`${d.id}\` (${d.ageDays}d)`).join('\n')}` : ''

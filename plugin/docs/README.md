@@ -2,21 +2,19 @@
 
 **`@local/dsh-tacit-knowledge`** is a full-stack Host + Web Client plugin for **DeepSeek Harness (DSH)** that extracts, evaluates, gates, and injects your operational **tacit knowledge** into AI agents.
 
-Unlike flat memory notes (`USER.md` / `MEMORY.md`), tacit knowledge is the hard-won engineering intuition, judgment heuristics, hard taboos, diagnostic perceptual lenses, and intentional operational ambiguities that distinguish an experienced systems engineer from a novice agent following literal instructions.
+Unlike flat memory notes (`USER.md` / `MEMORY.md`), tacit knowledge is the hard-won engineering intuition, judgment heuristics, hard taboos, and intentional operational ambiguities that distinguish an experienced systems engineer from a novice agent following literal instructions.
 
 ---
 
 ## Key Capabilities
 
-1. **Dual Knowledge Archetypes (Maturity Levels 2 & 3)**
-   - **Level 2 `DecisionPolicy` (5-Layer Knowledge Model)**:
-     - **Layer 1 — Values & Principles**: Core trade-off ordering and workspace invariants.
-     - **Layer 2 — Heuristics & Judgment**: Default engineering rules of thumb and trade-offs.
-     - **Layer 3 — Boundaries & Taboos**: Non-negotiable `prohibit` rules, anti-patterns, and gated tool protections.
-     - **Layer 4 — Contextual & Social Conventions**: Team, platform, and release-branch workflows (code review, build pipelines, ticketing, docs).
-     - **Layer 5 — Intentional Operational Ambiguity**: Decisions where boundaries are deliberately kept open (`intentionally_undefined`) and require escalation rather than premature guessing.
-   - **Level 3 `PerceptualLens` (Diagnostic Alignment)**:
-     - Teaches agents **what to notice first** (`attention_cues`), **which plausible-sounding stories to reject** (`implausible_stories` with concrete contradicting evidence), and **what order to test hypotheses in** (`hypothesis_sequence`).
+1. **5-Layer `DecisionPolicy` Knowledge Model + Skill Graduation**
+   - **Layer 1 — Values & Principles**: Core trade-off ordering and workspace invariants.
+   - **Layer 2 — Heuristics & Judgment**: Default engineering rules of thumb and trade-offs.
+   - **Layer 3 — Boundaries & Taboos**: Non-negotiable `prohibit` rules, declarative `evaluation_rules`, and gated tool protections.
+   - **Layer 4 — Contextual & Social Conventions**: Team, platform, and release-branch guardrails.
+   - **Layer 5 — Intentional Operational Ambiguity**: Decisions where boundaries are deliberately kept open (`intentionally_undefined`) and require escalation rather than premature guessing.
+   - **Graduate-to-Skill Pipeline**: Procedural pitfalls or diagnostic SOPs captured in the Candidate Inbox can be graduated directly into an owning DSH skill (`~/.dsh/skills/<skill-name>/SKILL.md`) with 1 click.
 
 2. **Two-Tier Injection + Three-Mode Hard Tool Gate**
    - **Tier 1 Always-On Constitution (`ctx.systemPrompt.section`, `order: 155`)**: Compact standing Layer 1 Values and Layer 3 Mandatory Taboos injected into every turn, plus the 4-step Tacit Knowledge Protocol.
@@ -36,7 +34,7 @@ Unlike flat memory notes (`USER.md` / `MEMORY.md`), tacit knowledge is the hard-
 
 5. **Web GUI — Tacit Knowledge Studio & Chat Header Pill**
    - **Left-Rail Studio (`sidebar.panellist` + `main:tacit-studio`)**: 5 tabs for **5-Layer Explorer & YAML Editor**, **Candidate Inbox**, **Active Turn Inspector & Gate Simulator**, **Two-Stage Preference Regression Suite Runner**, and **Guide & Tutorials** (the bundled README / User Guide / Tutorials rendered in-panel).
-   - **Session Header Pill (`conversation.session.header.utilities`)**: Live badge showing active policies/lenses and pending Inbox candidates.
+   - **Session Header Pill (`conversation.session.header.utilities`)**: Live badge showing active policies and pending Inbox candidates.
    - **Theme-Aware UI**: every surface, border, text, and state color rides the host's `--dsw-alias-*` theme tokens (plus scoped `--tacit-*` accents), so the whole Studio and Header Pill follow the DSH light/dark appearance setting automatically — no reload needed.
 
 ---
@@ -45,8 +43,8 @@ Unlike flat memory notes (`USER.md` / `MEMORY.md`), tacit knowledge is the hard-
 
 | Document | Description |
 | --- | --- |
-| **[User Guide & Reference](<docs/user-guide.md>)** | Complete reference for the storage layout (`~/.dsh/tacit/`), YAML schemas (`DecisionPolicy`, `PerceptualLens`, `Candidate`, `Regression`, `config.yaml`), Agent Tools (`tacit_*`), Slash Commands, Web GUI Studio, and HTTP API. |
-| **[Hands-On Tutorials](<docs/tutorials.md>)** | 7 step-by-step practical tutorials: browsing & simulating rules in the Web GUI, writing a Level 3 `PerceptualLens`, gating high-risk tools with `DecisionPolicy`, contrastive interviewing (`/tacit-interview`), live correction capture, project-scoped overrides, and running the Two-Stage Regression Suite. |
+| **[User Guide & Reference](<docs/user-guide.md>)** | Complete reference for the storage layout (`~/.dsh/tacit/`), YAML schemas (`DecisionPolicy`, `Candidate`, `Regression`, `config.yaml`), Agent Tools (`tacit_*`), Slash Commands, Web GUI Studio, and HTTP API. |
+| **[Hands-On Tutorials](<docs/tutorials.md>)** | 7 step-by-step practical tutorials: browsing & simulating rules in the Web GUI, gating high-risk tools with `DecisionPolicy` and declarative `evaluation_rules`, graduating procedural candidates to skills, contrastive interviewing (`/tacit-interview`), live correction capture, project-scoped overrides, and running the Two-Stage Regression Suite. |
 | **[Architecture & Design Specification](<docs/dsh-tacit-knowledge-plugin-design.md>)** | Full architectural specification, Cordis hook wiring, design rationale from the 19-question `/grill-me` design interview, and seed catalog inventory. |
 | **[Theoretical Foundation](<docs/chatgpt-share-transfer-tacit-knowledge.md>)** | Original reference notes on tacit knowledge categories, contrastive elicitation, preserving intentional ambiguity, negative knowledge, and preference integration. |
 
@@ -75,8 +73,8 @@ node --test plugin/test/locale-labels.test.mjs
 1. Open your DSH Web GUI (`http://127.0.0.1:3080`).
 2. Click the **Tacit Knowledge** icon in the **left navigation rail** (or click the **`Tacit · 14 active`** pill in the top-right chat session header).
 3. Explore the 5 tabs:
-   - **5-Layer Explorer**: Inspect your `DecisionPolicy` and `PerceptualLens` entries, edit YAML live, or click **Promote to Regression Case**.
-   - **Candidate Inbox**: Review pending candidates, edit if needed, and click **Approve & Promote**.
+   - **5-Layer Explorer**: Inspect your `DecisionPolicy` entries, edit YAML live, or click **Promote to Regression Case**.
+   - **Candidate Inbox**: Review pending candidates, edit if needed, and click **Approve & Promote** or **Graduate to Skill**.
    - **Active Turn Inspector & Gate Simulator**: See which rules fired in your session and test hypothetical actions against the 4-rule Conflict Resolution Engine.
    - **Preference Regression Suite**: Click **Run Stage 1 (0-Token Fast)** or **Run Stage 2 (Full Rubric)** to verify all regression cases pass.
    - **Guide & Tutorials**: Read this README, the full User Guide, and the 7 hands-on Tutorials directly inside the Studio — switch the DSH appearance between light and dark and watch the docs restyle instantly.
@@ -92,7 +90,6 @@ In any chat session, run:
 Or focus on a diagnostic domain or operational boundary:
 
 ```text
-/tacit-interview lens deployment-outages
 /tacit-interview boundary release-branch-fix-strategy
 ```
 

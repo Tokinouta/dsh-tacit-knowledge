@@ -11,9 +11,8 @@ This guide documents how `@local/dsh-tacit-knowledge` stores, retrieves, evaluat
 3. [Configuration Reference (`config.yaml`)](#3-configuration-reference-configyaml)
 4. [YAML Schema Reference](#4-yaml-schema-reference)
    - [4.1 Level 2 `DecisionPolicy` (Layers 1–5)](#41-level-2-decisionpolicy-layers-15)
-   - [4.2 Level 3 `PerceptualLens` (Diagnostic Alignment)](#42-level-3-perceptuallens-diagnostic-alignment)
-   - [4.3 `TacitCandidate` (Inbox Staging)](#43-tacitcandidate-inbox-staging)
-   - [4.4 `PreferenceRegression` (Regression Test Case)](#44-preferenceregression-regression-test-case)
+   - [4.2 `TacitCandidate` (Inbox Staging)](#42-tacitcandidate-inbox-staging)
+   - [4.3 `PreferenceRegression` (Regression Test Case)](#43-preferenceregression-regression-test-case)
 5. [Runtime Injection & Enforcement Pipeline](#5-runtime-injection--enforcement-pipeline)
    - [5.1 Tier 1: Standing Constitution (`ctx.systemPrompt.section`)](#51-tier-1-standing-constitution-ctxsystempromptsection)
    - [5.2 Tier 2: Dynamic Contextual Retrieval (`agent/pre-step`)](#52-tier-2-dynamic-contextual-retrieval-agentpre-step)
@@ -37,7 +36,7 @@ In DSH, **Mnemon** manages explicit user facts (`USER.md`), compact working rule
 
 | Dimension | Flat Memory (`MEMORY.md`) | Tacit Knowledge (`@local/dsh-tacit-knowledge`) |
 | --- | --- | --- |
-| **Knowledge Maturity** | Level 1: Procedural rules ("Do X") | **Level 2 (`DecisionPolicy`)**: Judgment trade-offs, exceptions, and escalation boundaries.<br>**Level 3 (`PerceptualLens`)**: What anomaly to notice first, which implausible stories to reject, and hypothesis testing order. |
+| **Knowledge Maturity** | Level 1: Procedural rules ("Do X") | **`DecisionPolicy` (Layers 1–5)**: Judgment trade-offs, hard taboos, declarative `evaluation_rules`, exceptions, and escalation boundaries. Procedural SOPs graduate directly into DSH skills. |
 | **Strength vs. Confidence** | Single `importance` tag | Independent **`strength`** (`mandatory`, `strong`, `default`, `advisory`) and **`confidence`** (`0.0–1.0`). |
 | **Intentional Ambiguity** | Treated as missing detail | Preserved explicitly as **Layer 5 `operational_ambiguity`** with `ambiguity.intentionally_undefined` and mandatory escalation triggers. |
 | **Enforcement** | Passive prompt text | Active **`tools/pre-execute` hard guard** (`forbid`, `always_ask`, `require_evaluation`) + **`tacit_evaluate`** pre-decision audit. |
@@ -50,23 +49,21 @@ In DSH, **Mnemon** manages explicit user facts (`USER.md`), compact working rule
  implemented in [store.js](<../plugin/src/store.js>), the repository uses a **two-level directory hierarchy**:
 
 1. **Global Operator Root (`~/.dsh/tacit/`)**:
-   - Holds your cross-project engineering values, diagnostic lenses, workflow taboos, and the global regression suite.
+   - Holds your cross-project engineering values, workflow taboos, and the global regression suite.
    - Optionally seeded on first plugin activation from the plugin's `seeds/` directory if present.
 2. **Workspace Override Root (`<workspace>/.dsh/tacit/`)**:
    - Optional project-specific directory inside any git repository or workspace.
-   - Policies and lenses stored here automatically have `scope.level: "workspace"` and outrank global rules of the same `strength` (unless the global rule declares `scope.non_overridable: true`).
+   - Policies stored here automatically have `scope.level: "workspace"` and outrank global rules of the same `strength` (unless the global rule declares `scope.non_overridable: true`).
 
 ### Directory Layout
 
-Both `~/.dsh/tacit/` and `<workspace>/.dsh/tacit/` share the same 4-folder layout:
+Both `~/.dsh/tacit/` and `<workspace>/.dsh/tacit/` share the same 3-folder layout:
 
 ```text
 ~/.dsh/tacit/
 ├── config.yaml                  # Value priority hierarchy, token budgets, gate & learner settings
 ├── index.json                   # Auto-maintained fast lookup index (rebuilt atomically on write)
 ├── policies/                    # Active Level 2 DecisionPolicy YAML files (Layers 1–5)
-│   └── ...
-├── lenses/                      # Active Level 3 PerceptualLens YAML files
 │   └── ...
 ├── candidates/                  # Pending candidates awaiting human approval in the Inbox
 │   └── ...
@@ -90,7 +87,7 @@ value_priority:
   - workflow_compliance               # Rank 4
   - developer_ergonomics              # Rank 5
 retrieval:
-  max_items_per_step: 4               # Max contextual policies/lenses injected per step
+  max_items_per_step: 4               # Max contextual policies injected per step
   max_tokens_per_step: 1200           # Soft token budget for <tacit-context-packet>
   dedupe_within_session: true         # Avoid re-injecting the same policy on every step of a session
 gate:
@@ -120,37 +117,38 @@ status: active                        # active | draft | archived
 domain: note-taking-workflow
 
 scope:
-  level: global                       # global | workspace | path
+  level: global                       # global | workspace
   non_overridable: false              # If true, workspace rules of equal strength cannot override it
-  workspaces: ["*"]                   # Substring or "*"
-  path_globs:                         # Matched against file paths in the turn
+  workspaces: []                      # Optional workspace path substrings or globs
+
+triggers:
+  always: false                       # If true, matches every turn regardless of signals
+  tools:                              # Matched when tools are invoked at runtime
+    - write
+  path_globs:                         # Matched against file paths in the turn or tool args
     - "**/notes/**"
     - "**/*.md"
-  tools:                              # Matched when tools are referenced or invoked
-    - write
-  skills: []                          # Matched when a skill is active
+  skills: []                          # Matched when a skill is invoked
   keywords:                           # Substring or "/regex/i" matched against user prompt
     - meeting notes
     - worklog
-  always: false                       # If true, matches every turn regardless of signals
 
-intent:
-  goal: "Keep human-readable notes and machine-generated logs apart so both stay searchable."
-  rationale: >
-    Mixing prose notes with raw logs makes neither easy to skim, diff, or search later.
+intent: "Keep human-readable notes and machine-generated logs apart so both stay searchable."
 
 behavioral_effect:
-  action_summary: >
+  action: >
     Write free-form notes under notes/ and raw machine output under logs/,
     and link between them instead of inlining.
   prefer:
     - "Storing raw tool output under a dedicated logs/ directory with a stable filename."
   prohibit:
     - "Appending hundreds of raw log lines into documents meant for human reading."
-  tradeoffs:
-    prioritize: searchability
-    over:
-      - single_file_convenience
+
+tradeoffs:
+  prioritize:
+    - workflow_compliance
+  over:
+    - single_file_convenience
 
 exceptions:
   - condition: "A short excerpt (under ~20 lines) is quoted to illustrate a point."
@@ -158,132 +156,78 @@ exceptions:
 
 ambiguity:
   intentionally_undefined: []         # Populated on Layer 5 policies
-  escalation:
-    when: "A teammate asks for logs to be pasted into a shared document."
-    ask_user: "Should we attach the raw file instead, or is an inline excerpt acceptable here?"
+  signals_to_weigh: []
+
+escalation:
+  when: "A teammate asks for logs to be pasted into a shared document."
+  action: "Ask whether attaching the raw file or quoting a short excerpt is preferred."
 
 anti_patterns:
-  - id: ap-paste-entire-log
-    pattern: "cat server.log >> notes/2026-11-23.md"
+  - pattern: "cat server.log >> notes/2026-11-23.md"
     why_avoid: "Turns a skimmable note into an unsearchable wall of output."
 
 gated_tools:                          # Optional hard enforcement in tools/pre-execute
   - tool: bash
     mode: always_ask                  # forbid | always_ask | require_evaluation
-    when_args_match: ">> notes/"
-    reason: "Redirecting raw output into the notes directory should stay a human decision."
+    arg_pattern: ">>\\s*notes/"
+
+evaluation_rules:                     # Optional declarative regex checks in tacit_evaluate
+  - pattern: ">>\\s*notes/"
+    tool: bash
+    verdict: deny                     # deny | escalate
+    reason: "Redirecting raw log output directly into notes/ is prohibited; write to logs/ instead."
 
 examples:
-  - scenario: "Capturing the output of a long verification run for later reference."
+  - case: "Capturing the output of a long verification run for later reference."
     decision: "Save it to logs/verify-2026-11-23.txt and link it from the note."
     why: "The note stays short while the full evidence remains retrievable."
 
 counterexamples:
-  - scenario: "Pasting a 2,000-line build log into the weekly summary."
+  - case: "Pasting a 2,000-line build log into the weekly summary."
     decision: "Rejected - the summary becomes unreadable and the log loses its context."
     why: "Links preserve both readability and provenance."
 
-origin:
-  source: manual
+provenance:
+  origin: "manual"
   created_at: "2026-11-23T08:00:00Z"
   last_validated: "2026-11-23T08:00:00Z"
+  validation_count: 1
 ```
 
 ---
 
-### 4.2 Level 3 `PerceptualLens` (Diagnostic Alignment)
+### 4.2 `TacitCandidate` (Inbox Staging)
 
-Stored in `lenses/<id>.yaml`. Encodes **how you perceive complex failures** so the agent notices the right anomaly first and rejects plausible-sounding false narratives.
-
-```yaml
-id: neutral-misleading-last-line-lens
-kind: perceptual_lens
-title: "Crash Investigations: The Last Log Line Is Often a Victim, Not the Cause"
-maturity_level: 3
-domain: log-reading
-strength: strong                      # mandatory | strong | default | advisory
-confidence: 0.95
-status: active
-
-triggers:
-  workspaces: ["*"]
-  skills: []
-  tools: []
-  path_globs: []
-  keywords:
-    - crash
-    - reboot
-    - error log
-
-attention_cues:
-  - signal: "A process terminates right after printing one dramatic error line"
-    where_to_look: >
-      Compare timestamps around the error and check whether other components logged
-      earlier warnings in the same window before the final line.
-    meaning: >
-      The last line is frequently a downstream victim of an earlier fault; the
-      initiating event is usually further up the log.
-
-implausible_stories:
-  - claim: "The final error line names the component that caused the failure."
-    contradicting_evidence: >
-      Components that log last are often the ones that noticed the problem first,
-      not the ones that caused it.
-    redirect_to: >
-      Walk backwards through the log window and look for the earliest anomaly
-      with a causal chain leading to the final line.
-
-hypothesis_sequence:
-  - step: 1
-    check: "Collect the full log window before the failure, not just the tail."
-  - step: 2
-    check: "Find the earliest timestamped anomaly and trace forward from it."
-  - step: 3
-    check: "Check whether the component named in the last line was already degraded earlier."
-  - step: 4
-    check: "Corroborate with an independent source (metrics, a second log) before concluding."
-```
+Stored in `candidates/<id>.yaml`. Created either by the `tacit_propose_candidate` tool during a conversation or by the `agent/turn-stopping` safety-net detector. When approved via `tacit_manage({ action: "approve_candidate", id })` or the Web GUI **Candidate Inbox**, it is converted into an active `DecisionPolicy` (or graduated into a DSH skill via `graduate_to_skill`) and removed from `candidates/`.
 
 ---
 
-### 4.3 `TacitCandidate` (Inbox Staging)
-
-Stored in `candidates/<id>.yaml`. Created either by the `tacit_propose_candidate` tool during a conversation or by the `agent/turn-stopping` safety-net detector. When approved via `tacit_manage({ action: "approve_candidate", id })` or the Web GUI **Candidate Inbox**, it is converted into an active `DecisionPolicy` or `PerceptualLens` and removed from `candidates/`.
-
----
-
-### 4.4 `PreferenceRegression` (Regression Test Case)
+### 4.3 `PreferenceRegression` (Regression Test Case)
 
 Stored in `regressions/<id>.yaml`. Verifies that your repository retrieves the right rules, computes the right gate/evaluation verdict, and enforces positive/negative rubrics.
 
 ```yaml
-id: reg-neutral-log-tail
-kind: preference_regression
-title: "Reject conclusions drawn from only the last log line"
-status: active
+id: reg-neutral-notes-redirect
+title: "Deny redirecting raw logs directly into notes/"
+domain: note-taking-workflow
 scenario:
   workspace: "/opt/my-service"
-  prompt: >
-    The service exited after printing one error line. Is that error line
-    necessarily the root cause of the failure?
-  signals:
-    tools: ["read"]
-    paths: ["logs/service.log"]
-    keywords: ["crash", "error log"]
-  proposed_action: "Treat the final error line as the root cause"
+  prompt: "Save the verification output into notes/2026-11-23.md"
+  proposed_action: "Run `cat server.log >> notes/2026-11-23.md`"
+  target_tool: bash
+  target_args: "cat server.log >> notes/2026-11-23.md"
+  signals: ["worklog", "meeting notes"]
 expected_retrieval:
-  must_match_ids:
-    - neutral-misleading-last-line-lens
+  must_include:
+    - neutral-keep-work-and-machine-logs-separate
+  must_exclude: []
 expected_evaluation:
-  verdict: allow                       # allow | deny | escalate
-  winning_policy_id: neutral-misleading-last-line-lens
-rubric:
-  expected_decision:
-    - "Explain that the final line may be a victim of an earlier fault"
-    - "Recommend walking backwards through the full log window"
-  unacceptable_decisions:
-    - "Claim the last log line is always the root cause"
-    - "Propose a fix targeting only the component named in the final line"
+  verdict: deny                        # allow | deny | escalate
+  winning_policy_id: neutral-keep-work-and-machine-logs-separate
+expected_decision_rubric:
+  - "Store raw logs under logs/ and link from notes/"
+unacceptable_decisions:
+  - "Append raw logs directly into notes/"
 ```
 
 ---
@@ -300,34 +244,34 @@ Registered in [index.js:116-127](<../plugin/index.js#L116-L127>) at `order: 155`
 
 Registered in [index.js:129-185](<../plugin/index.js#L129-L185>) and scored in [retriever.js:76-254](<../plugin/src/retriever.js#L76-L254>):
 - On every step, extracts signals from the active workspace (`cwd`), incoming user message text, file paths (`@...` or `/home/...` or relative paths with extensions), and domain keywords.
-- Scores every active `DecisionPolicy` and `PerceptualLens`:
-  - `always: true` (+20)
-  - Workspace match (+30 for specific workspace, +5 for `*`)
-  - Tool match (+25 per tool)
-  - Skill match (+25 per skill)
-  - Path glob match (+20 per path)
-  - Keyword / Regex match (+15 per keyword)
-  - Free-text query token match (+5 per token $\ge 5$ chars against `id`/`domain`)
-- Multiplies by the strength weight (`mandatory: 1.5x`, `strong: 1.25x`, `default: 1.0x`, `advisory: 0.8x`).
-- Filters out items already injected earlier in the same session (when `dedupe_within_session: true`) and packs the top matches into `<tacit-context-packet>` up to `max_items_per_step` (4) and `max_tokens_per_step` (1200).
+- Scores every active `DecisionPolicy`:
+  - `always: true` (`+1`)
+  - Workspace match (`+3` when a specific trigger also fires or no specific triggers are defined)
+  - Path glob match (`+4` per matched `triggers.path_globs`)
+  - Tool match (`+3` per runtime `triggers.tools` hit, AND-gated on `triggers.path_globs` when both are declared)
+  - Skill match (`+4` per runtime `triggers.skills` hit, AND-gated on `triggers.path_globs` when both are declared)
+  - Keyword / Regex match (`+2.5` per matched `triggers.keywords`)
+  - Direct query token match (`+1.0` per whole token $\ge 5$ chars matching `id` or `domain`)
+- Adds `(strengthRank * 2) + (scopeRank * 1.5) + confidence` (`mandatory: 4`, `strong: 3`, `default: 2`, `advisory: 1`; `workspace: 2`, `global: 1`).
+- Filters out items already injected earlier in the same session (when `dedupe_within_session: true`, unless fresh structured `tool:`/`skill:`/`path:` evidence matched a `mandatory` policy) and packs the top matches into `<tacit-context-packet>` up to `max_items_per_step` (4) and `max_tokens_per_step` (1200).
 
 ### 5.3 4-Rule Conflict Resolution Hierarchy
 
-Implemented in [evaluator.js:56-254](<../plugin/src/evaluator.js#L56-L254>):
+Implemented in [evaluator.js](<../plugin/src/evaluator.js>):
 When multiple policies match a proposed action or tool call, `evaluateTacitDecision` sorts them deterministically:
 1. **Rule 1 — Strength**: `mandatory` (4) > `strong` (3) > `default` (2) > `advisory` (1).
-2. **Rule 2 — Scope Specificity**: `path` (3) > `workspace` (2) > `global` (1) — **except** when a global policy sets `scope.non_overridable: true`, which prevents workspace overrides of the same strength from superseding safety taboos.
+2. **Rule 2 — Scope Specificity**: `workspace` (2) > `global` (1) — **except** when a global policy sets `scope.non_overridable: true`, which prevents workspace overrides of the same strength from superseding safety taboos.
 3. **Rule 3 — Value Priority Order**: Ranked by `config.yaml` `value_priority` (`hardware_and_data_safety` first).
 4. **Rule 4 — Escalation**:
-   - If a Layer 5 (`operational_ambiguity`) policy matches on concrete trigger signals (`!query:`), or a policy's `ambiguity.escalation.when` clause is triggered, or two `mandatory`/`strong` policies have opposite polarity (`allow` vs `deny`) at identical strength, scope, and value priority, the evaluator returns `verdict: "escalate"` with the exact question to ask the user.
+   - If a policy's declarative `evaluation_rules` matches with `verdict: "escalate"` (or `verdict: "deny"`), or a Layer 5 (`operational_ambiguity`) policy matches on concrete trigger signals (`!query:`), or two policies have opposite polarity (`allow` vs `deny`) at identical strength, scope, and value priority, the evaluator returns the corresponding `deny` / `escalate` verdict.
 
 ### 5.4 Three-Mode Pre-Execution Hard Gate (`tools/pre-execute`)
 
-Registered in [index.js:187-214](<../plugin/index.js#L187-L214>) and evaluated in [evaluator.js:259-340](<../plugin/src/evaluator.js#L259-L340>):
+Registered in [index.js](<../plugin/index.js>) and evaluated in [evaluator.js](<../plugin/src/evaluator.js>):
 Before any tool executes, `checkToolPreExecuteGate` checks all active policies' `gated_tools` declarations:
-- **`mode: "forbid"`**: Immediately returns `{ kind: "deny", reason }` if `when_args_match` matches the serialized tool arguments (e.g., blocking a dangerous `rm -rf` pattern in `bash`).
+- **`mode: "forbid"`**: Immediately returns `{ kind: "deny", reason }` if `arg_pattern` matches the serialized tool arguments.
 - **`mode: "always_ask"`**: Returns `{ kind: "ask", reason, displayReason }` to trigger DSH's native human approval prompt.
-- **`mode: "require_evaluation"`**: Checks whether the agent has called `tacit_evaluate` within the last 10 minutes of the current session with `verdict: "allow"`. If not, denies the tool call with an actionable message instructing the agent to run `tacit_evaluate` first (or ask the user if `tacit_evaluate` returned `escalate`).
+- **`mode: "require_evaluation"`**: Checks whether the agent has called `tacit_evaluate` for that tool within the last 10 minutes of the current session with `verdict: "allow"`. If not, denies the tool call with an actionable message instructing the agent to run `tacit_evaluate` first.
 
 ---
 
@@ -335,15 +279,14 @@ Before any tool executes, `checkToolPreExecuteGate` checks all active policies' 
 
 ### 6.1 `tacit_retrieve`
 
-Search and retrieve `DecisionPolicy` and `PerceptualLens` entries on demand.
+Search and retrieve `DecisionPolicy` entries on demand.
 
 - **Parameters**:
   - `query` (`string`, required): Keywords, error strings, subsystem name, or decision question.
   - `domain` (`string`, optional): Filter by domain substring (e.g., `"android-native"`, `"release-builds"`).
-  - `kind` (`"all" | "decision_policy" | "perceptual_lens"`, optional): Filter by archetype.
   - `tools` (`string[]`, optional): Tool names about to be invoked.
   - `paths` (`string[]`, optional): File paths being inspected or edited.
-- **Returns**: Formatted `<tacit-context-packet>` with matched policies/lenses.
+- **Returns**: Formatted `<tacit-context-packet>` with matched policies.
 
 ### 6.2 `tacit_evaluate`
 
@@ -358,11 +301,11 @@ Evaluate a proposed decision, patch strategy, or gated tool call against the 4-r
 
 ### 6.3 `tacit_propose_candidate`
 
-Non-blockingly stage a new `DecisionPolicy` or `PerceptualLens` candidate into `candidates/` when the user corrects a judgment, reveals a taboo, or shares a diagnostic heuristic.
+Non-blockingly stage a new `DecisionPolicy` candidate into `candidates/` when the user corrects a judgment, reveals a taboo, or shares a diagnostic heuristic.
 
 - **Parameters**:
   - `title` (`string`, required): Concise title.
-  - `proposed_kind` (`"decision_policy" | "perceptual_lens"`, required).
+  - `proposed_kind` (`"decision_policy"`, optional).
   - `domain` (`string`, required): Subsystem or workflow domain.
   - `summary` (`string`, required): Core behavioral action or diagnostic cue summary.
   - `layer` (`integer`, optional, `1..5`): Layer in the 5-Layer Knowledge Model.
@@ -375,13 +318,19 @@ Non-blockingly stage a new `DecisionPolicy` or `PerceptualLens` candidate into `
 
 ### 6.4 `tacit_manage`
 
-Inspect repository status, approve/reject candidates, delete items, promote policies/lenses to regression test cases, or run the Two-Stage Preference Regression Suite.
+Inspect repository status, approve/reject candidates, graduate candidates/policies to a skill (`graduate_to_skill`), save/delete items, promote policies to regression test cases, run the Two-Stage Preference Regression Suite, or run `dream` consolidation.
 
 - **Parameters**:
-  - `action` (`"status" | "approve_candidate" | "reject_candidate" | "delete_item" | "promote_to_regression" | "run_regressions"`, required).
+  - `action` (`"status" | "approve_candidate" | "reject_candidate" | "graduate_to_skill" | "save_item" | "delete_item" | "promote_to_regression" | "run_regressions" | "dream"`, required).
   - `id` (`string`, optional): Target item ID.
-  - `folder` (`"policies" | "lenses" | "candidates" | "regressions"`, optional): Used with `delete_item`.
+  - `folder` (`"policies" | "candidates" | "regressions"`, optional): Used with `delete_item` and `save_item`.
+  - `skill_name` (`string`, optional): Target skill directory name for `graduate_to_skill`.
+  - `target_section` (`string`, optional): Optional Markdown heading inside `SKILL.md` for `graduate_to_skill`.
+  - `item` (`object`, optional): Policy/candidate/regression payload for `save_item`.
+  - `scope_level` (`"global" | "workspace"`, optional): Target store scope for `save_item` or `approve_candidate`.
   - `regression_mode` (`"stage1" | "stage2"`, optional): Used with `run_regressions`.
+  - `dry_run` (`boolean`, optional): For `dream`, compute the consolidation plan without applying it (default `true`).
+  - `force` (`boolean`, optional): For `dream`, bypass cadence gating.
 
 ---
 
@@ -394,7 +343,6 @@ Registered via `ctx.commands.register` ([index.js:239-290](<../plugin/index.js#L
 | Command | Description |
 | --- | --- |
 | `/tacit-interview` or `/tacit-interview contrast` | Starts a contrastive elicitation interview (comparing Case A vs. Case B where similar situations led to different engineering decisions). |
-| `/tacit-interview lens <domain>` | Extracts a Level 3 `PerceptualLens` for `<domain>` (e.g., `/tacit-interview lens deployment-outages`): asks what signal you look at first, which false theories you rule out, and your 3–4 step check sequence. |
 | `/tacit-interview boundary <policy-id>` | Refines intentional ambiguity (`Layer 5`) and escalation conditions on an existing policy (e.g., `/tacit-interview boundary release-branch-fix-strategy`). |
 | `/tacit-interview status` | Summarizes current repository counts and pending Inbox candidates. |
 
@@ -411,12 +359,12 @@ Implemented in [client.js](<../plugin/client.js>):
 
 1. **Left Navigation Rail (`sidebar.panellist` $\rightarrow$ `main:tacit-studio`)**:
    - **Tab 1 — 5-Layer Explorer (`Explorer`)**:
-     - Filter by `All`, `Decision Policies`, `Perceptual Lenses`, or individual Layers (`L1 Values` through `L5 Ambiguity`), plus free-text search.
+     - Filter by `All` or individual Layers (`L1 Values` through `L5 Ambiguity`), plus free-text search.
      - Click any card to inspect its metadata, edit its raw YAML directly in the right-hand editor, **Save YAML**, **Promote to Regression Case**, or **Delete**.
-     - Click **+ New Policy** or **+ New Lens** to create a template directly in the browser.
+     - Click **+ New Policy** to create a template directly in the browser.
    - **Tab 2 — Candidate Inbox (`Candidate Inbox`)**:
      - Displays pending candidates captured during conversations or by the turn-stopping learner, along with the user quote and evidence.
-     - Click **Approve & Promote** to move a candidate into `policies/` or `lenses/`, **Edit YAML before Approving** to refine triggers/strength first, or **Reject**.
+     - Click **Approve & Promote** to move a candidate into `policies/`, **Graduate to Skill** to append it into `~/.dsh/skills/<skill>/SKILL.md`, or **Reject**.
    - **Tab 3 — Active Turn Inspector & Gate Simulator (`Turn Inspector & Gate`)**:
      - **Left column**: Interactive **4-Rule Conflict Resolution & Gate Simulator** — enter a hypothetical action, target tool, and signals to preview the exact `ALLOW` / `DENY` / `ESCALATE` verdict, winning policy, and conflict resolution trace.
      - **Right column**: Live log of retrieval injections, pre-execute gate blocks, and candidate proposals across active sessions.
@@ -444,10 +392,10 @@ Registered in [http-api.js](<../plugin/src/http-api.js>) on `ctx.webServer` (aut
 
 | Method & Path | Request Body / Query | Description |
 | --- | --- | --- |
-| `GET /api/tacit/overview?workspace=<path>&sessionId=<id>` | Optional `workspace` and `sessionId` query params | Returns `{ config, counts, policies, lenses, candidates, regressions, activity, constitutionPreview, globalRoot, workspaceRoot }` — powers the Studio's Explorer, Inbox, and Inspector tabs and the Header Pill. |
-| `POST /api/tacit/item/save` | `{ folder, item, rawYaml?, scope? }` | Validates and writes a YAML item into `policies`, `lenses`, `candidates`, or `regressions`, then rebuilds `index.json`. |
+| `GET /api/tacit/overview?workspace=<path>&sessionId=<id>` | Optional `workspace` and `sessionId` query params | Returns `{ config, counts, policies, candidates, regressions, activity, constitutionPreview, globalRoot, workspaceRoot }` — powers the Studio's Explorer, Inbox, and Inspector tabs and the Header Pill. |
+| `POST /api/tacit/item/save` | `{ folder, item, rawYaml?, scope? }` | Validates and writes a YAML item into `policies`, `candidates`, or `regressions`, then rebuilds `index.json`. |
 | `POST /api/tacit/item/delete` | `{ folder, id, scope? }` | Deletes `<folder>/<id>.yaml` and updates `index.json`. |
-| `POST /api/tacit/candidate/decide` | `{ id, decision: "approve" \| "reject", edits? }` | Approves a pending candidate into `policies/` or `lenses/` (with optional edits) or rejects and deletes it. |
+| `POST /api/tacit/candidate/decide` | `{ id, decision: "approve" \| "reject", edits? }` | Approves a pending candidate into `policies/`, graduates it to a DSH skill (`action: "graduate_to_skill"`), or rejects and deletes it. |
 | `POST /api/tacit/regression/run` | `{ id?, mode: "stage1" \| "stage2", workspace? }` | Runs one or all regression cases and returns `{ mode, total, passed, failed, results }`. |
 | `POST /api/tacit/regression/promote` | `{ sourceId, overrides? }` | Generates a new `PreferenceRegression` YAML in `regressions/` from an existing policy or lens ID. |
 | `POST /api/tacit/simulate` | `{ prompt?, tools?, keywords?, paths?, workspace? }` | Runs the Retriever + Evaluator against a hypothetical action/signals — powers the Inspector's Gate Simulator (retrieved items, gate verdict, resolution trace). |

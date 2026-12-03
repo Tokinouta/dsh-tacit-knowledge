@@ -82,7 +82,7 @@ export const DEFAULT_SEED_DIR = path.resolve(__dirname, '..', 'seeds')
 // Folders under a tacit root that hold one YAML file per item. Mutating
 // operations validate against this list so a request can never address a path
 // outside the repository.
-export const ITEM_FOLDERS = ['policies', 'lenses', 'candidates', 'regressions']
+export const ITEM_FOLDERS = ['policies', 'candidates', 'regressions']
 
 // Item ids are file basenames (saveItem enforces the same shape via slugifyId).
 export const SAFE_ITEM_ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/
@@ -202,7 +202,7 @@ export class TacitKnowledgeStore {
   }
 
   ensureDirStructure(rootDir) {
-    for (const sub of ['policies', 'lenses', 'candidates', 'regressions']) {
+    for (const sub of ITEM_FOLDERS) {
       fs.mkdirSync(path.join(rootDir, sub), { recursive: true })
     }
   }
@@ -218,30 +218,43 @@ export class TacitKnowledgeStore {
 
     const root = this.activeGlobalRoot
     const configPath = path.join(root, 'config.yaml')
-    if (!fs.existsSync(configPath)) {
-      const seedConfig = path.join(this.seedDir, 'config.yaml')
-      if (fs.existsSync(seedConfig)) {
-        fs.copyFileSync(seedConfig, configPath)
-      } else {
-        fs.writeFileSync(configPath, yaml.dump(DEFAULT_CONFIG, { lineWidth: 120 }), 'utf8')
-      }
-    }
+    const indexPath = path.join(root, 'index.json')
+    const isInitialized = fs.existsSync(configPath) || fs.existsSync(indexPath)
 
-    for (const sub of ['policies', 'lenses', 'candidates', 'regressions']) {
-      const targetSub = path.join(root, sub)
-      const seedSub = path.join(this.seedDir, sub)
-      if (!fs.existsSync(seedSub)) continue
-      const existing = fs.readdirSync(targetSub).filter((f) => f.endsWith('.yaml') || f.endsWith('.yml'))
-      if (existing.length === 0) {
-        for (const file of fs.readdirSync(seedSub)) {
-          if (file.endsWith('.yaml') || file.endsWith('.yml')) {
-            fs.copyFileSync(path.join(seedSub, file), path.join(targetSub, file))
+    try {
+      if (!fs.existsSync(configPath)) {
+        const seedConfig = path.join(this.seedDir, 'config.yaml')
+        if (fs.existsSync(seedConfig)) {
+          fs.copyFileSync(seedConfig, configPath)
+        } else {
+          fs.writeFileSync(configPath, yaml.dump(DEFAULT_CONFIG, { lineWidth: 120 }), 'utf8')
+        }
+      }
+
+      if (!isInitialized) {
+        for (const sub of ITEM_FOLDERS) {
+          const targetSub = path.join(root, sub)
+          const seedSub = path.join(this.seedDir, sub)
+          if (!fs.existsSync(seedSub)) continue
+          const existing = fs.readdirSync(targetSub).filter((f) => f.endsWith('.yaml') || f.endsWith('.yml'))
+          if (existing.length === 0) {
+            for (const file of fs.readdirSync(seedSub)) {
+              if (file.endsWith('.yaml') || file.endsWith('.yml')) {
+                fs.copyFileSync(path.join(seedSub, file), path.join(targetSub, file))
+              }
+            }
           }
         }
       }
-    }
 
-    this.rebuildIndex(root)
+      this.rebuildIndex(root)
+    } catch (err) {
+      if (err && (err.code === 'EROFS' || err.code === 'EACCES' || err.code === 'EPERM')) {
+        // Read-only sandbox: allow read operations against the existing store without crashing
+        return
+      }
+      throw err
+    }
   }
 
   getWorkspaceRoot(workspaceDir) {
@@ -329,20 +342,16 @@ export class TacitKnowledgeStore {
   }
 
   /**
-   * Load merged policies and lenses across global and optional workspace scope.
+   * Load merged policies across global and optional workspace scope.
    * Respects non_overridable: true on global mandatory items.
    */
   loadKnowledge(workspaceDir = null) {
     const globalPolicies = this.readYamlDir(this.activeGlobalRoot, 'policies', 'global')
-    const globalLenses = this.readYamlDir(this.activeGlobalRoot, 'lenses', 'global')
     const globalCandidates = this.readYamlDir(this.activeGlobalRoot, 'candidates', 'global')
     const globalRegressions = this.readYamlDir(this.activeGlobalRoot, 'regressions', 'global')
 
     const policyMap = new Map()
     for (const p of globalPolicies) policyMap.set(p.id, p)
-
-    const lensMap = new Map()
-    for (const l of globalLenses) lensMap.set(l.id, l)
 
     const candidateMap = new Map()
     for (const c of globalCandidates) candidateMap.set(c.id, c)
@@ -359,13 +368,6 @@ export class TacitKnowledgeStore {
         }
         policyMap.set(wp.id, wp)
       }
-      for (const wl of this.readYamlDir(wsRoot, 'lenses', 'workspace')) {
-        const existing = lensMap.get(wl.id)
-        if (existing && existing.scope?.non_overridable) {
-          continue
-        }
-        lensMap.set(wl.id, wl)
-      }
       for (const wc of this.readYamlDir(wsRoot, 'candidates', 'workspace')) {
         candidateMap.set(wc.id, wc)
       }
@@ -377,7 +379,6 @@ export class TacitKnowledgeStore {
     return {
       config: this.loadConfig(workspaceDir),
       policies: Array.from(policyMap.values()),
-      lenses: Array.from(lensMap.values()),
       candidates: Array.from(candidateMap.values()),
       regressions: Array.from(regressionMap.values()),
       globalRoot: this.activeGlobalRoot,
@@ -389,7 +390,6 @@ export class TacitKnowledgeStore {
     try {
       this.ensureDirStructure(rootDir)
       const policies = this.readYamlDir(rootDir, 'policies')
-      const lenses = this.readYamlDir(rootDir, 'lenses')
       const candidates = this.readYamlDir(rootDir, 'candidates')
       const regressions = this.readYamlDir(rootDir, 'regressions')
 
@@ -398,7 +398,6 @@ export class TacitKnowledgeStore {
         updated_at: new Date().toISOString(),
         counts: {
           policies: policies.length,
-          lenses: lenses.length,
           candidates: candidates.filter((c) => c.status === 'pending').length,
           regressions: regressions.length,
         },
@@ -417,21 +416,8 @@ export class TacitKnowledgeStore {
           skills: p.triggers?.skills || [],
           keywords: p.triggers?.keywords || [],
           gated_tools: p.gated_tools || [],
+          evaluation_rules: p.evaluation_rules || [],
           file: `policies/${p._filename}`,
-        })),
-        lenses: lenses.map((l) => ({
-          id: l.id,
-          title: l.title,
-          domain: l.domain,
-          strength: l.strength,
-          confidence: l.confidence,
-          status: l.status || 'active',
-          always: Boolean(l.triggers?.always),
-          tools: l.triggers?.tools || [],
-          path_globs: l.triggers?.path_globs || [],
-          skills: l.triggers?.skills || [],
-          keywords: l.triggers?.keywords || [],
-          file: `lenses/${l._filename}`,
         })),
         candidates: candidates.map((c) => ({
           id: c.id,
@@ -462,7 +448,8 @@ export class TacitKnowledgeStore {
   }
 
   resolveTargetRoot(scopeLevel = 'global', workspaceDir = null) {
-    if (scopeLevel === 'workspace' && workspaceDir) {
+    const normalizedScope = scopeLevel === 'project' ? 'workspace' : scopeLevel
+    if (normalizedScope === 'workspace' && workspaceDir) {
       const wsTacit = path.join(workspaceDir, '.dsh', 'tacit')
       this.ensureDirStructure(wsTacit)
       return wsTacit
@@ -533,16 +520,15 @@ export class TacitKnowledgeStore {
   proposeCandidate(candidateInput, options = {}) {
     const id = slugifyId(candidateInput.id || `cand-${candidateInput.title || Date.now()}`)
     const now = new Date().toISOString()
-    const proposedKind = candidateInput.proposed_kind === 'perceptual_lens' ? 'perceptual_lens' : 'decision_policy'
-    const draftPayload = candidateInput.draft_payload || this.buildDefaultDraftPayload(candidateInput, proposedKind)
+    const draftPayload = candidateInput.draft_payload || this.buildDefaultDraftPayload(candidateInput)
 
     const candidate = {
       id,
       status: 'pending',
-      proposed_kind: proposedKind,
+      proposed_kind: 'decision_policy',
       title: candidateInput.title || 'Untitled Tacit Candidate',
-      layer: Number(candidateInput.layer) || (proposedKind === 'perceptual_lens' ? 2 : 2),
-      category: candidateInput.category || (proposedKind === 'perceptual_lens' ? 'intuition' : 'heuristic'),
+      layer: Number(candidateInput.layer) || 2,
+      category: candidateInput.category || 'heuristic',
       domain: candidateInput.domain || 'general',
       strength: candidateInput.strength || 'strong',
       confidence: typeof candidateInput.confidence === 'number' ? candidateInput.confidence : 0.85,
@@ -560,48 +546,9 @@ export class TacitKnowledgeStore {
     return this.saveItem('candidates', candidate, options)
   }
 
-  buildDefaultDraftPayload(input, proposedKind) {
+  buildDefaultDraftPayload(input) {
     const itemId = slugifyId((input.id || input.title || 'tacit-item').replace(/^cand-/, ''))
     const now = new Date().toISOString()
-    if (proposedKind === 'perceptual_lens') {
-      return {
-        kind: 'perceptual_lens',
-        id: itemId,
-        title: input.title || 'Untitled Perceptual Lens',
-        domain: input.domain || 'general',
-        scope: {
-          level: input.scope_level || 'global',
-          workspaces: [],
-        },
-        triggers: {
-          always: false,
-          tools: input.triggers?.tools || [],
-          path_globs: input.triggers?.path_globs || [],
-          skills: input.triggers?.skills || [],
-          keywords: input.triggers?.keywords || [],
-        },
-        strength: input.strength || 'strong',
-        confidence: typeof input.confidence === 'number' ? input.confidence : 0.85,
-        status: 'active',
-        attention_cues: input.attention_cues || [
-          {
-            signal: input.signal || input.summary || '',
-            where_to_look: input.where_to_look || '',
-            what_it_means: input.what_it_means || input.intent || '',
-          },
-        ],
-        implausible_stories: input.implausible_stories || [],
-        hypothesis_sequence: input.hypothesis_sequence || [],
-        examples: input.examples || [],
-        provenance: {
-          origin: input.origin || 'Tacit candidate promotion',
-          created_at: now,
-          last_validated: now,
-          validation_count: 1,
-        },
-      }
-    }
-
     return {
       kind: 'decision_policy',
       id: itemId,
@@ -645,6 +592,7 @@ export class TacitKnowledgeStore {
       },
       anti_patterns: input.anti_patterns || [],
       gated_tools: input.gated_tools || [],
+      evaluation_rules: input.evaluation_rules || [],
       examples: input.examples || [],
       counterexamples: input.counterexamples || [],
       provenance: {
@@ -659,6 +607,9 @@ export class TacitKnowledgeStore {
   decideCandidate(candidateId, action, edits = null, options = {}) {
     const knowledge = this.loadKnowledge(options.workspaceDir)
     const cand = knowledge.candidates.find((c) => c.id === candidateId)
+    if (action === 'graduate_to_skill' && !cand) {
+      return this.graduateToSkill(candidateId, { ...(edits || {}), ...options })
+    }
     if (!cand) {
       throw new Error(`Candidate not found: ${candidateId}`)
     }
@@ -668,12 +619,23 @@ export class TacitKnowledgeStore {
       return { action: 'rejected', candidateId }
     }
 
+    if (action === 'graduate_to_skill') {
+      return this.graduateToSkill(candidateId, { ...(edits || {}), ...options })
+    }
+
+    const baseDraft = cand.draft_payload || this.buildDefaultDraftPayload(cand)
     const payload = {
-      ...(cand.draft_payload || this.buildDefaultDraftPayload(cand, cand.proposed_kind)),
+      ...baseDraft,
+      title: cand.title || baseDraft.title,
+      layer: cand.layer ?? baseDraft.layer,
+      category: cand.category || baseDraft.category,
+      domain: cand.domain || baseDraft.domain,
+      strength: cand.strength || baseDraft.strength,
+      confidence: cand.confidence ?? baseDraft.confidence,
+      intent: cand.summary || baseDraft.intent,
       ...(edits || {}),
     }
-    const kind = payload.kind || cand.proposed_kind || 'decision_policy'
-    payload.kind = kind
+    payload.kind = 'decision_policy'
     payload.status = 'active'
     payload.provenance = {
       ...(payload.provenance || {}),
@@ -683,8 +645,7 @@ export class TacitKnowledgeStore {
       validation_count: (payload.provenance?.validation_count || 0) + 1,
     }
 
-    const folder = kind === 'perceptual_lens' ? 'lenses' : 'policies'
-    const saved = this.saveItem(folder, payload, {
+    const saved = this.saveItem('policies', payload, {
       ...options,
       scopeLevel: payload.scope?.level || options.scopeLevel || 'global',
     })
@@ -692,11 +653,91 @@ export class TacitKnowledgeStore {
     return { action: 'approved', candidateId, item: saved }
   }
 
+  graduateToSkill(itemId, options = {}) {
+    const knowledge = this.loadKnowledge(options.workspaceDir)
+    const cand = knowledge.candidates.find((c) => c.id === itemId)
+    const policy = knowledge.policies.find((p) => p.id === itemId)
+    const item = cand || policy
+    if (!item) {
+      throw Object.assign(new Error(`Knowledge item or candidate not found: ${itemId}`), {
+        code: 'not_found',
+      })
+    }
+    const draft = item.draft_payload || item
+    const skillName = slugifyId(options.skillName || options.skill_name || draft.triggers?.skills?.[0] || item.domain || 'unnamed-skill')
+    const targetSection = options.targetSection || options.target_section || null
+    const skillsRoot = options.skillsRoot || process.env.DSH_SKILLS_DIR || path.join(os.homedir(), '.dsh', 'skills')
+    const skillFile = path.join(skillsRoot, skillName, 'SKILL.md')
+
+    const title = draft.title || item.title || itemId
+    const intent = draft.intent || item.summary || ''
+    const actionText = draft.behavioral_effect?.action || item.summary || ''
+    const prohibitList = draft.behavioral_effect?.prohibit || []
+    const preferList = draft.behavioral_effect?.prefer || []
+    const antiPatterns = draft.anti_patterns || []
+
+    const lines = [
+      `### ${title}${targetSection ? ` (${targetSection})` : ''}`,
+      intent ? `- **When / Why**: ${intent}` : null,
+      actionText && actionText !== intent ? `- **Rule**: ${actionText}` : null,
+      ...prohibitList.map((p) => `- **NEVER**: ${p}`),
+      ...preferList.map((p) => `- **PREFER**: ${p}`),
+      ...antiPatterns.map((ap) => `- **Pitfall**: \`${ap.pattern}\` — ${ap.why_avoid}`),
+      item.evidence?.user_quote ? `- **Origin**: "${item.evidence.user_quote}"` : null,
+    ].filter(Boolean)
+    const snippet = lines.join('\n') + '\n'
+
+    let writtenTo = null
+    let writeError = null
+    if (fs.existsSync(skillFile)) {
+      try {
+        const existing = fs.readFileSync(skillFile, 'utf8')
+        const sep = existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n'
+        fs.writeFileSync(skillFile, `${existing}${sep}${snippet}`, 'utf8')
+        writtenTo = skillFile
+      } catch (err) {
+        writtenTo = null
+        writeError = err
+      }
+    }
+
+    if (!writtenTo && !options.allowMissingSkill && options.deleteSource === true) {
+      throw Object.assign(
+        new Error(
+          writeError
+            ? `skill_write_failed: could not write to ${skillFile}: ${writeError.message}`
+            : `skill_not_found: target skill file does not exist: ${skillFile}`
+        ),
+        { code: writeError ? 'skill_write_failed' : 'skill_not_found', skillFile, snippet }
+      )
+    }
+
+    const sourceFolder = cand ? 'candidates' : 'policies'
+    const shouldDelete = options.deleteSource !== false && (Boolean(writtenTo) || options.allowMissingSkill === true || !options.skillsRoot)
+    if (shouldDelete) {
+      this.deleteItem(sourceFolder, itemId, options)
+    }
+    this.recordTurnActivity(options.sessionId || 'studio', {
+      type: 'graduate_to_skill',
+      id: itemId,
+      skillName,
+      writtenTo,
+      skillFile,
+    })
+    return {
+      action: 'graduated_to_skill',
+      id: itemId,
+      sourceFolder,
+      skillName,
+      skillFile,
+      writtenTo,
+      snippet,
+    }
+  }
+
   promoteToRegressionCase(itemId, customScenario = {}, options = {}) {
     const knowledge = this.loadKnowledge(options.workspaceDir)
-    const item =
-      knowledge.policies.find((p) => p.id === itemId) ||
-      knowledge.lenses.find((l) => l.id === itemId)
+    const item = knowledge.policies.find((p) => p.id === itemId)
     if (!item) {
       throw new Error(`Knowledge item not found: ${itemId}`)
     }
@@ -709,7 +750,6 @@ export class TacitKnowledgeStore {
       item.examples?.[0]?.decision ||
       item.examples?.[0]?.observation ||
       item.behavioral_effect?.action ||
-      item.attention_cues?.[0]?.what_it_means ||
       item.title
 
     const hasProhibits = (item.behavioral_effect?.prohibit || []).length > 0
@@ -747,9 +787,7 @@ export class TacitKnowledgeStore {
         customScenario.unacceptable_decisions ||
         (item.behavioral_effect?.prohibit?.length
           ? item.behavioral_effect.prohibit
-          : item.implausible_stories?.map((s) => s.claim) || [
-              `Violate ${item.title}`,
-            ]),
+          : [`Violate ${item.title}`]),
     }
 
     return this.saveItem('regressions', regression, options)
@@ -924,18 +962,27 @@ export class TacitKnowledgeStore {
   }
 
   markEvaluated(sessionId, toolOrPolicy) {
+    if (!toolOrPolicy || toolOrPolicy === '*') return
     const key = sessionId || 'global'
-    let set = this.evaluatedGates.get(key)
-    if (!set) {
-      set = new Set()
-      this.evaluatedGates.set(key, set)
+    let map = this.evaluatedGates.get(key)
+    if (!(map instanceof Map)) {
+      map = new Map()
+      this.evaluatedGates.set(key, map)
     }
-    set.add(toolOrPolicy)
+    map.set(toolOrPolicy, Date.now())
   }
 
-  hasEvaluated(sessionId, toolOrPolicy) {
+  hasEvaluated(sessionId, toolOrPolicy, ttlMs = 10 * 60 * 1000) {
     const key = sessionId || 'global'
-    const set = this.evaluatedGates.get(key)
-    return Boolean(set && (set.has(toolOrPolicy) || set.has('*')))
+    const map = this.evaluatedGates.get(key)
+    if (!map) return false
+    if (map instanceof Set) return map.has(toolOrPolicy)
+    const ts = map.get(toolOrPolicy)
+    if (typeof ts !== 'number') return false
+    if (Date.now() - ts > ttlMs) {
+      map.delete(toolOrPolicy)
+      return false
+    }
+    return true
   }
 }

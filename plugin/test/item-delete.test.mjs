@@ -2,7 +2,7 @@
  * Verification test suite for deleting knowledge entries.
  *
  * Covers the contract behind the Tacit Studio "Delete" action:
- * 1. Each item folder (policies / lenses / candidates / regressions) can lose one
+ * 1. Each item folder (policies / candidates / regressions) can lose one
  *    entry without disturbing its siblings.
  * 2. `.yml` files are deleted just like `.yaml` files.
  * 3. Deleting an id that is not present reports `false` and leaves the store intact.
@@ -26,7 +26,6 @@ const store = new TacitKnowledgeStore({ globalRoot: tmpRoot })
 
 const TYPES = {
   policies: 'decision_policy',
-  lenses: 'perceptual_lens',
   candidates: 'decision_policy',
   regressions: 'regression',
 }
@@ -98,7 +97,7 @@ try {
   assert.ok(fs.existsSync(path.join(tmpRoot, 'policies')), 'Expected the policies folder to survive')
   console.log('[4] Invalid folders and ids were rejected without touching the store')
 
-  assert.deepEqual(ITEM_FOLDERS, ['policies', 'lenses', 'candidates', 'regressions'])
+  assert.deepEqual(ITEM_FOLDERS, ['policies', 'candidates', 'regressions'])
   assert.equal(SAFE_ITEM_ID_PATTERN.test('hang-detect-rule'), true)
   assert.equal(SAFE_ITEM_ID_PATTERN.test('../etc'), false)
 

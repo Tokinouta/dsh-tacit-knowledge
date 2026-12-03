@@ -12,7 +12,7 @@ import { retrieveContextualKnowledge } from './retriever.js'
  */
 export function evaluateTacitDecision(store, input = {}, options = {}) {
   const workspaceDir = input.workspace || options.workspaceDir || null
-  const { config, policies, lenses } = store.loadKnowledge(workspaceDir)
+  const { config, policies } = store.loadKnowledge(workspaceDir)
   const valueOrder = config.value_priority || []
 
   const proposedAction = String(input.proposed_action || input.prompt || '')
@@ -44,10 +44,9 @@ export function evaluateTacitDecision(store, input = {}, options = {}) {
   let matchedItems = retrieved.items
   if (Array.isArray(input.ExplicitPolicyIds) && input.ExplicitPolicyIds.length > 0) {
     const idSet = new Set(input.ExplicitPolicyIds)
-    const explicit = [
-      ...policies.map((p) => ({ ...p, kind: 'decision_policy' })),
-      ...lenses.map((l) => ({ ...l, kind: 'perceptual_lens' })),
-    ].filter((it) => idSet.has(it.id))
+    const explicit = policies
+      .map((p) => ({ ...p, kind: 'decision_policy' }))
+      .filter((it) => idSet.has(it.id))
     const seen = new Set(matchedItems.map((m) => m.id))
     for (const ex of explicit) {
       if (!seen.has(ex.id)) matchedItems.push(ex)
@@ -96,7 +95,7 @@ export function evaluateTacitDecision(store, input = {}, options = {}) {
 
     // Check explicit gated_tools regex
     for (const gt of item.gated_tools || []) {
-      if (gt.tool === targetTool || combinedText.includes(gt.tool)) {
+      if (gt.tool === targetTool || (!targetTool && combinedText.includes(gt.tool))) {
         if (gt.arg_pattern) {
           try {
             const rx = new RegExp(gt.arg_pattern, 'i')
@@ -122,6 +121,34 @@ export function evaluateTacitDecision(store, input = {}, options = {}) {
       }
     }
 
+    // Declarative evaluation_rules in policy YAML
+    for (const rule of item.evaluation_rules || []) {
+      if (!rule || !rule.pattern) continue
+      if (rule.tool && rule.tool !== targetTool && (targetTool || !combinedText.includes(rule.tool))) continue
+      try {
+        const rx = new RegExp(rule.pattern, rule.flags || 'i')
+        if (rx.test(combinedText)) {
+          const mode = rule.verdict || rule.mode || 'deny'
+          const reason = rule.reason || `${item.title}: ${item.behavioral_effect?.action || item.intent}`
+          if (mode === 'deny' || mode === 'forbid') {
+            violations.push({
+              policyId: item.id,
+              title: item.title,
+              reason,
+            })
+          } else if (mode === 'escalate' || mode === 'always_ask') {
+            escalations.push({
+              policyId: item.id,
+              title: item.title,
+              reason,
+            })
+          }
+        }
+      } catch {
+        // ignore invalid regex
+      }
+    }
+
     // Layer 5 operational_ambiguity escalation check (only when the item matched on concrete trigger signals, not incidental query words)
     if (
       (item.layer === 5 || item.category === 'operational_ambiguity') &&
@@ -139,7 +166,7 @@ export function evaluateTacitDecision(store, input = {}, options = {}) {
 
   let verdict = 'allow'
   let winningPolicy = sorted[0] || null
-  let explanation = 'Proposed action satisfies active tacit policies and perceptual lenses.'
+  let explanation = 'Proposed action satisfies active tacit policies.'
 
   if (violations.length > 0) {
     verdict = 'deny'
@@ -152,22 +179,19 @@ export function evaluateTacitDecision(store, input = {}, options = {}) {
     winningPolicy = sorted.find((s) => s.id === firstEsc.policyId) || winningPolicy
     explanation = firstEsc.reason
   } else if (winningPolicy) {
-    explanation =
-      winningPolicy.kind === 'perceptual_lens'
-        ? `Guided by Perceptual Lens [${winningPolicy.id}]: ${(
-            winningPolicy.attention_cues?.[0]?.what_it_means || winningPolicy.title
-          )}`
-        : `Authorized under Decision Policy [${winningPolicy.id}] (${winningPolicy.strength}): ${
-            winningPolicy.behavioral_effect?.action || winningPolicy.intent
-          }`
+    explanation = `Authorized under Decision Policy [${winningPolicy.id}] (${winningPolicy.strength}): ${
+      winningPolicy.behavioral_effect?.action || winningPolicy.intent
+    }`
   }
 
-  // Record evaluation in session gate state if allowed
+  // Record evaluation in session gate state if allowed (scoped to targetTool and matched policies; never wildcard)
   const sessionId = options.sessionId || input.session_id || 'global'
   if (verdict === 'allow') {
     if (targetTool) store.markEvaluated(sessionId, targetTool)
     if (winningPolicy?.id) store.markEvaluated(sessionId, winningPolicy.id)
-    store.markEvaluated(sessionId, '*')
+    for (const s of sorted) {
+      if (s?.id) store.markEvaluated(sessionId, s.id)
+    }
   }
 
   const result = {

@@ -2,7 +2,7 @@
   "name": "@local/dsh-tacit-knowledge",
   "version": "0.1.0",
   "private": true,
-  "description": "Extract, evaluate, and inject operator tacit knowledge (Decision Policies across Layers 1-5 and Perceptual Lenses) into DeepSeek Harness agents",
+  "description": "Extract, evaluate, and inject operator tacit knowledge (Decision Policies across Layers 1-5) into DeepSeek Harness agents",
   "type": "module",
   "main": "./index.js",
   "exports": {

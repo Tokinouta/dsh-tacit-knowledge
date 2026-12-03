@@ -96,10 +96,9 @@ export async function runDream(store, options = {}) {
   }
 
   // --- Phase A: orient ---
-  const { policies, lenses, candidates } = store.loadKnowledge(workspaceDir)
+  const { policies, candidates } = store.loadKnowledge(workspaceDir)
   report.stats.items = {
     policies: policies.length,
-    lenses: lenses.length,
     candidates: candidates.length,
     pending: candidates.filter((c) => c.status === 'pending').length,
   }
@@ -113,15 +112,17 @@ export async function runDream(store, options = {}) {
   report.stats.activity = { injectionEvents: injections.length, distinctMatchedItems: matchedIds.size }
 
   const driftMinAgeDays = config.drift_min_age_days ?? 30
-  const ageDays = (item) =>
-    item.created_at ? (now.getTime() - new Date(item.created_at).getTime()) / 86400000 : 0
+  const ageDays = (item) => {
+    if (!item.created_at) return 0
+    const ms = new Date(item.created_at).getTime()
+    return Number.isFinite(ms) ? (now.getTime() - ms) / 86400000 : 0
+  }
   const drifted = (item) =>
     (item.status ?? 'active') !== 'disabled' &&
     !matchedIds.has(item.id) &&
     !item.triggers?.always &&
     ageDays(item) >= driftMinAgeDays
   for (const p of policies) if (drifted(p)) report.drift.push({ id: p.id, kind: 'decision_policy', ageDays: Math.round(ageDays(p)) })
-  for (const l of lenses) if (drifted(l)) report.drift.push({ id: l.id, kind: 'perceptual_lens', ageDays: Math.round(ageDays(l)) })
 
   // --- Phase C: consolidate ---
   const pending = candidates.filter((c) => (c.status ?? 'pending') === 'pending')
@@ -151,9 +152,9 @@ export async function runDream(store, options = {}) {
   for (let i = 0; i < active.length; i++) {
     for (let j = i + 1; j < active.length; j++) {
       const toolsA = new Set((active[i].gated_tools || []).map((g) => g.tool))
-      const shared = (active[j].gated_tools || []).filter((g) => toolsA.has(g.tool))
-      if (shared.length > 0) {
-        report.gatedToolOverlaps.push({ a: active[i].id, b: active[j].id, tools: shared.map((g) => g.tool) })
+      const sharedTools = Array.from(new Set((active[j].gated_tools || []).filter((g) => toolsA.has(g.tool)).map((g) => g.tool)))
+      if (sharedTools.length > 0) {
+        report.gatedToolOverlaps.push({ a: active[i].id, b: active[j].id, tools: sharedTools })
       }
     }
   }
@@ -201,21 +202,25 @@ export async function runDream(store, options = {}) {
 
   // --- real run: apply under the global write lock ---
   store.withGlobalLock(() => {
-    const trashDir = (folder) => path.join(store.activeGlobalRoot, '.trash', folder)
+    const roots = [store.activeGlobalRoot]
+    const wsRoot = store.getWorkspaceRoot(workspaceDir)
+    if (wsRoot) roots.push(wsRoot)
     const moveToTrash = (folder, id) => {
-      const target = trashDir(folder)
-      fs.mkdirSync(target, { recursive: true })
-      for (const ext of ['.yaml', '.yml']) {
-        const src = path.join(store.activeGlobalRoot, folder, `${id}${ext}`)
-        if (fs.existsSync(src)) {
-          const dest = path.join(target, `${id}${new Date().toISOString().replace(/[:.]/g, '-')}${ext}`)
-          try {
-            fs.renameSync(src, dest)
-          } catch {
-            fs.copyFileSync(src, dest)
-            fs.unlinkSync(src)
+      for (const root of roots) {
+        const target = path.join(root, '.trash', folder)
+        for (const ext of ['.yaml', '.yml']) {
+          const src = path.join(root, folder, `${id}${ext}`)
+          if (fs.existsSync(src)) {
+            fs.mkdirSync(target, { recursive: true })
+            const dest = path.join(target, `${id}${new Date().toISOString().replace(/[:.]/g, '-')}${ext}`)
+            try {
+              fs.renameSync(src, dest)
+            } catch {
+              fs.copyFileSync(src, dest)
+              fs.unlinkSync(src)
+            }
+            report.changes.push(`.trash/${folder}/${path.basename(dest)}`)
           }
-          report.changes.push(`.trash/${folder}/${path.basename(dest)}`)
         }
       }
     }
@@ -231,11 +236,15 @@ export async function runDream(store, options = {}) {
         keep.evidence?.user_quote || '',
         `merged-from: ${drop.id} ("${drop.title}", quote: ${drop.evidence?.user_quote || 'n/a'})`,
       ].filter(Boolean)
-      store.saveItem('candidates', {
-        ...keep,
-        merged_from: [...(keep.merged_from || []), drop.id],
-        evidence: { ...keep.evidence, context_summary: summaryParts.join(' | ').slice(0, 2000) },
-      })
+      store.saveItem(
+        'candidates',
+        {
+          ...keep,
+          merged_from: [...(keep.merged_from || []), drop.id],
+          evidence: { ...keep.evidence, context_summary: summaryParts.join(' | ').slice(0, 2000) },
+        },
+        { workspaceDir, scopeLevel: keep._sourceScope || keep.scope?.level || 'global' }
+      )
       moveToTrash('candidates', drop.id)
       report.changes.push(`candidates/${keep.id}.yaml (evidence merged)`)
     }
@@ -244,7 +253,9 @@ export async function runDream(store, options = {}) {
       moveToTrash('candidates', prune.id)
     }
 
-    store.rebuildIndex(store.activeGlobalRoot)
+    for (const root of roots) {
+      store.rebuildIndex(root)
+    }
   })
 
   saveDreamState(store, {
